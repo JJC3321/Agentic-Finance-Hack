@@ -1,7 +1,10 @@
 import asyncio
+import json
 from collections import Counter
+from contextlib import nullcontext
 from threading import Barrier
 from time import monotonic
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -307,6 +310,39 @@ def test_custom_checkout_duplicate_retry_matches_same_buyer_item_amount():
         })
         assert retry_again.status_code == 200
         assert prior["_id"] in retry_again.json()["evidence"][0]["detail"]
+
+
+def test_agent_checkout_sends_email_via_resend(monkeypatch):
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    monkeypatch.delenv("RESEND_FROM", raising=False)
+    monkeypatch.setenv("CARTGUARD_PUBLIC_URL", "https://cartguard.example")
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        requests.append(request)
+        return nullcontext(SimpleNamespace(status=200))
+
+    monkeypatch.setattr("core.notifications.urlopen", fake_urlopen)
+    with TestClient(app) as client:
+        response = client.post("/api/checkout/test", json={
+            "item": "Demo headphones",
+            "amount": 20,
+            "buyer_cap": 25,
+            "buyer_email": "buyer@example.com",
+            "notify_channel": "email",
+            "agent_detected": True,
+        })
+
+    assert response.status_code == 200
+    assert response.json()["notification"]["delivery_status"] == "sent"
+    assert len(requests) == 1
+    request = requests[0]
+    assert request.full_url == "https://api.resend.com/emails"
+    assert request.get_header("User-agent") == "CartGuard-Demo/1.0"
+    payload = json.loads(request.data)
+    assert payload["from"] == "CartGuard <onboarding@resend.dev>"
+    assert payload["to"] == ["buyer@example.com"]
+    assert "https://cartguard.example/?confirmation=" in payload["text"]
 
 
 def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
