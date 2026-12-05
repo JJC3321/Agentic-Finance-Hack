@@ -3,7 +3,9 @@ import json
 import os
 import secrets
 import smtplib
+import time
 from email.message import EmailMessage
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -44,28 +46,77 @@ def _public_base_url() -> str:
     return os.getenv("CARTGUARD_PUBLIC_URL", "").strip().rstrip("/")
 
 
+RESEND_MAX_ATTEMPTS = 4
+RESEND_TIMEOUT_SECONDS = 10
+# Keep every attempt inside Checkout Lab's 45s request timeout.
+RESEND_TOTAL_BUDGET_SECONDS = 25.0
+_RESEND_MAX_BACKOFF_SECONDS = 5.0
+
+
+def default_buyer_email() -> str | None:
+    """Demo inbox used when a checkout has no email (Resend's test sender only delivers to its account owner)."""
+    return os.getenv("CARTGUARD_DEFAULT_BUYER_EMAIL", "").strip() or None
+
+
+def _resend_error_detail(exc: HTTPError) -> str:
+    try:
+        body = json.loads(exc.read().decode() or "{}")
+    except Exception:
+        body = {}
+    message = body.get("message") if isinstance(body, dict) else None
+    return f"HTTP {exc.code}: {message}" if message else f"HTTP {exc.code}"
+
+
+def _resend_backoff(attempt: int, exc: HTTPError | None = None) -> float:
+    retry_after = exc.headers.get("retry-after") if exc is not None and exc.headers else None
+    try:
+        delay = float(retry_after) if retry_after else 0.5 * 2 ** attempt
+    except ValueError:
+        delay = 0.5 * 2 ** attempt
+    return min(max(delay, 0.0), _RESEND_MAX_BACKOFF_SECONDS)
+
+
+def _send_resend_email(resend_key: str, recipient: str, subject: str, body: str) -> tuple[DeliveryStatus, str]:
+    sender = os.getenv("RESEND_FROM", "CartGuard <onboarding@resend.dev>").strip()
+    payload = json.dumps({"from": sender, "to": [recipient], "subject": subject, "text": body}).encode()
+    headers = {
+        "Authorization": f"Bearer {resend_key}",
+        "Content-Type": "application/json",
+        "User-Agent": "CartGuard-Demo/1.0",
+        # Retries reuse the key so Resend never sends the same confirmation twice.
+        "Idempotency-Key": f"cartguard-{secrets.token_hex(12)}",
+    }
+    error = "no response"
+    deadline = time.monotonic() + RESEND_TOTAL_BUDGET_SECONDS
+    attempts = 0
+    while attempts < RESEND_MAX_ATTEMPTS:
+        remaining = deadline - time.monotonic()
+        if remaining < 1:
+            break
+        attempts += 1
+        retry_exc: HTTPError | None = None
+        try:
+            req = Request("https://api.resend.com/emails", data=payload, headers=headers, method="POST")
+            with urlopen(req, timeout=min(RESEND_TIMEOUT_SECONDS, remaining)) as resp:
+                if 200 <= resp.status < 300:
+                    return DeliveryStatus.SENT, f"Email delivered via Resend to {recipient}."
+                error = f"HTTP {resp.status}"
+        except HTTPError as exc:
+            error = _resend_error_detail(exc)
+            if exc.code != 429 and exc.code < 500:
+                return DeliveryStatus.FAILED, f"Resend email delivery failed: {error}"
+            retry_exc = exc
+        except Exception as exc:  # Timeouts, resets and malformed responses are all transient.
+            error = str(getattr(exc, "reason", None) or exc) or type(exc).__name__
+        if attempts < RESEND_MAX_ATTEMPTS:
+            time.sleep(min(_resend_backoff(attempts - 1, retry_exc), max(deadline - time.monotonic() - 1, 0)))
+    return DeliveryStatus.FAILED, f"Resend email delivery failed after {attempts} attempts: {error}"
+
+
 def _send_email_transport(recipient: str, subject: str, body: str) -> tuple[DeliveryStatus, str]:
     resend_key = os.getenv("RESEND_API_KEY", "").strip()
     if resend_key:
-        sender = os.getenv("RESEND_FROM", "CartGuard <onboarding@resend.dev>").strip()
-        payload = json.dumps({"from": sender, "to": [recipient], "subject": subject, "text": body}).encode()
-        req = Request(
-            "https://api.resend.com/emails",
-            data=payload,
-            headers={
-                "Authorization": f"Bearer {resend_key}",
-                "Content-Type": "application/json",
-                "User-Agent": "CartGuard-Demo/1.0",
-            },
-            method="POST",
-        )
-        try:
-            with urlopen(req, timeout=8) as resp:
-                if 200 <= resp.status < 300:
-                    return DeliveryStatus.SENT, f"Email delivered via Resend to {recipient}."
-                return DeliveryStatus.FAILED, f"Resend returned HTTP {resp.status}."
-        except Exception as exc:
-            return DeliveryStatus.FAILED, f"Resend email delivery failed: {exc}"
+        return _send_resend_email(resend_key, recipient, subject, body)
 
     smtp_host = os.getenv("SMTP_HOST", "").strip()
     if smtp_host:

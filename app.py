@@ -16,7 +16,7 @@ from core.cartguard import checkout_pdf_urls, evaluate_custom_checkout, run_chec
 from core.chargeback import verify_receipt
 from core.db import get_db, load
 from core.models import ActionStatus, ActionType, AuditEvent, BuyerConfirmation, InvoiceStatus, PublicBuyerConfirmation, Verdict
-from core.notifications import get_confirmation, list_confirmations, respond_to_confirmation
+from core.notifications import default_buyer_email, get_confirmation, list_confirmations, respond_to_confirmation
 from sandbox.inspector import clear_demo_pdf_findings, preflight_demo_pdfs
 from seed.demo import seed
 
@@ -78,6 +78,11 @@ def index():
 @app.post("/api/tick")
 def tick():
     return run_checkout_round()
+
+
+@app.get("/api/checkout/defaults")
+def checkout_defaults():
+    return {"buyer_email": default_buyer_email()}
 
 
 @app.post("/api/checkout/test")
