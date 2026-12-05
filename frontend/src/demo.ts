@@ -184,6 +184,7 @@ export function createDemo(): Dashboard {
         ],
       },
     ],
+    notifications: [],
     approvals: [
       {
         id: "approval-1046",

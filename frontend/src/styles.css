@@ -1,5 +1,312 @@
 @import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;450;500;550;600;650;700&family=Manrope:wght@400;500;600;650;700;750;800&family=IBM+Plex+Mono:wght@400;450;500;600&display=swap");
 
+/* Buyer notifications share the dashboard's palette, not its dense data typography. */
+.buyer-notification {
+  margin: 20px 0;
+  padding: 18px;
+  background: #f4f7ee;
+  border: 1px solid #d7e1cd;
+  border-radius: 12px;
+  color: #294237;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.buyer-notification-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+}
+.notification-state {
+  margin-left: auto;
+  font-size: 11px;
+  background: #e4ebd9;
+  padding: 5px 8px;
+  border-radius: 20px;
+}
+.buyer-notification dl {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+.buyer-notification dl > div {
+  display: grid;
+  grid-template-columns: 65px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 13px;
+}
+.buyer-notification dt {
+  color: #647563;
+}
+.buyer-notification dd {
+  margin: 0;
+  font-weight: 600;
+}
+.buyer-notification p,
+.checkout-result .buyer-notification p {
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 10px 0;
+}
+.buyer-notification .delivery-preview {
+  color: #8b5b1a;
+}
+.buyer-notification .delivery-sent {
+  color: #346542;
+}
+.buyer-notification details {
+  margin: 14px 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.buyer-notification summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+.buyer-notification .notification-message {
+  white-space: pre-wrap;
+}
+.buyer-notification .customer-view-link {
+  font-size: 13px;
+  min-height: 42px;
+  margin: 4px 0;
+}
+.buyer-notification .notification-help,
+.checkout-result .buyer-notification .notification-help {
+  font-size: 12px;
+  color: #647563;
+}
+.checkout-contact-help {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #6f7c70;
+  margin: 8px 0 16px;
+}
+.checkout-contact-fields select {
+  font: inherit;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  border: 1px solid #dce3d7;
+  border-radius: 7px;
+  background: white;
+  color: #294237;
+  padding: 10px;
+}
+.checkout-detection-inputs {
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid #e0e7d9;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.checkout-detection-inputs summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.checkout-detection-inputs[open] summary {
+  margin-bottom: 14px;
+}
+.checkout-agent-result {
+  display: grid;
+  gap: 8px;
+  border-left: 3px solid #a4be80;
+  padding: 2px 0 2px 13px;
+  margin: 20px 0;
+}
+.checkout-agent-result strong {
+  font-size: 15px;
+}
+.checkout-agent-result span {
+  font-size: 12px;
+  color: #6b7768;
+}
+.checkout-agent-result code {
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.customer-shell {
+  min-height: 100vh;
+  padding: 32px 20px;
+  background: radial-gradient(ellipse at top, #e6efdb, #f5f6f3 65%);
+  color: #213c31;
+}
+.customer-brand {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 auto 36px;
+}
+.customer-brand strong {
+  font-family: var(--display);
+  font-size: 23px;
+  letter-spacing: -1px;
+}
+.customer-brand span {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  border-left: 1px solid #c6d4bd;
+  padding-left: 12px;
+}
+.customer-card {
+  width: 100%;
+  max-width: 590px;
+  margin: 0 auto;
+  padding: 40px;
+  border: 1px solid #dce4d4;
+  border-radius: 20px;
+  background: #fffefa;
+  box-shadow: 0 15px 60px #203d2910;
+}
+.customer-emblem {
+  width: 68px;
+  height: 68px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 25px;
+  border-radius: 19px;
+  background: #e8f0dd;
+  color: #477b55;
+}
+.customer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 650;
+  background: #eaf0df;
+  color: #41643c;
+}
+.customer-status.pending {
+  background: #fff0d4;
+  color: #8a641a;
+}
+.customer-card h1 {
+  font-family: var(--display);
+  font-size: clamp(27px, 5vw, 35px);
+  letter-spacing: -1.2px;
+  line-height: 1.23;
+  margin: 18px 0 14px;
+}
+.customer-card p {
+  font-size: 15px;
+  line-height: 1.75;
+  color: #687767;
+}
+.customer-purchase {
+  padding: 22px;
+  margin: 25px 0 18px;
+  border: 1px solid #e1e7d9;
+  background: #f7f9f3;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.customer-purchase > span {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #839175;
+  letter-spacing: 1px;
+}
+.customer-purchase h2 {
+  font-family: var(--display);
+  font-size: 22px;
+  margin: 11px 0;
+  line-height: 1.4;
+}
+.customer-purchase > strong {
+  font-size: 30px;
+  letter-spacing: -1px;
+}
+.customer-purchase p {
+  font-family: var(--mono);
+  font-size: 11px;
+  margin-top: 10px;
+}
+.customer-contact {
+  margin-bottom: 25px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.customer-contact dt {
+  color: #7b8874;
+  margin-bottom: 5px;
+}
+.customer-contact dd {
+  margin: 0;
+  font-weight: 600;
+}
+.customer-decisions {
+  display: grid;
+  gap: 10px;
+}
+.customer-decisions .button {
+  width: 100%;
+  justify-content: center;
+  min-height: 52px;
+  font-size: 15px;
+  padding: 14px 12px;
+  line-height: 1.5;
+  white-space: normal;
+}
+.customer-card .customer-assurance {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 22px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.customer-assurance svg {
+  margin-top: 2px;
+}
+.customer-reload {
+  background: none;
+  color: #64755e;
+  font-size: 12px;
+  padding: 16px 0 0;
+  text-decoration: underline;
+}
+.customer-footer {
+  font-size: 11px;
+  text-align: center;
+  color: #87947c;
+  margin: 25px auto 0;
+}
+@media (max-width: 600px) {
+  .customer-shell {
+    padding: 24px 14px;
+  }
+  .customer-brand {
+    margin-bottom: 25px;
+  }
+  .customer-brand span {
+    font-size: 8px;
+  }
+  .customer-card {
+    padding: 26px 22px;
+    border-radius: 16px;
+  }
+  .customer-card h1 {
+    font-size: 29px;
+  }
+  .customer-purchase {
+    padding: 18px;
+  }
+  .buyer-notification {
+    padding: 14px;
+  }
+  .notification-state {
+    margin-left: 0;
+  }
+}
+
 :root {
   font-family: "DM Sans", sans-serif;
   color: #263a3b;

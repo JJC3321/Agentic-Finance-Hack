@@ -35,6 +35,7 @@ import { createDemo, demoLiveEvents } from "./demo";
 import { emptyDashboard, loadDashboard, request, testCheckout } from "./api";
 import CheckoutLab from "./CheckoutLab";
 import type { CheckoutOutcome } from "./CheckoutLab";
+import { ConfirmationNotice } from "./BuyerConfirmation";
 
 const money = (n: number) =>
   new Intl.NumberFormat("en-US", {
@@ -253,6 +254,12 @@ export default function App() {
 
   async function decide(item: Approval, decision: "approved" | "denied") {
     if (source !== "live") return;
+    if (decision === "approved" && item.requiresBuyerConfirmation) {
+      setError(
+        "Only the customer can confirm this purchase using their confirmation link.",
+      );
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -358,10 +365,12 @@ export default function App() {
           result.status === "blocked"
             ? "Stopped before payment capture."
             : result.status === "pending"
-              ? "Capture paused until a human confirms buyer intent."
+              ? "Capture paused. Waiting for the customer's confirmation."
               : result.executed
                 ? "Policy passed. Synthetic payment captured."
                 : "Policy evaluated; check the audit record for capture status.",
+        detection: result.agent_detection,
+        notification: result.notification,
         evidence: result.evidence.flatMap((entry) => [
           { label: entry.rule_id, value: entry.detail },
           ...(entry.observed
@@ -740,6 +749,7 @@ export default function App() {
             enabled={source === "live" && !busy}
             demo={source === "demo"}
             events={data.events}
+            notifications={data.notifications}
             onSubmit={simulateCheckout}
             onInspect={(actionId) => {
               const event = data.events.find(
@@ -1012,13 +1022,15 @@ export default function App() {
                   className="button approval-button"
                   onClick={() => setApprovalOpen(true)}
                 >
-                  {approval ? "Confirm buyer intent" : "View approval queue"}
+                  {approval
+                    ? "View customer confirmation"
+                    : "View approval queue"}
                   <ArrowRight size={16} />
                 </button>
                 <div className="approval-note">
                   <LockKeyhole size={11} />
                   {approval
-                    ? "Payment capture stays paused until intent is confirmed."
+                    ? "Capture stays paused until the customer confirms."
                     : "Human control. Always available."}
                 </div>
               </section>
@@ -1162,6 +1174,12 @@ export default function App() {
                 </div>
                 <h2 id="approval-heading">{approval.title}</h2>
                 <p className="modal-description">{approval.description}</p>
+                {approval.notification && (
+                  <ConfirmationNotice
+                    notification={approval.notification}
+                    readOnly={source !== "live"}
+                  />
+                )}
                 <div className="approval-facts">
                   <div>
                     <span>Buyer</span>
@@ -1199,15 +1217,17 @@ export default function App() {
                         ? "Delivered to Oasis"
                         : oasisReady
                           ? "Route through your Oasis teammate"
-                          : "Local human review is ready"}
+                          : "Merchant review is available"}
                     </strong>
                     <p>
                       {approval.oasisStatus === "sent"
-                        ? "Payment capture stays paused while the merchant confirms buyer intent."
+                        ? "Payment capture stays paused until the customer confirms. Oasis review cannot replace customer consent."
                         : source === "demo"
                           ? "This is a simulation. No external review or financial action will be sent."
-                          : data.oasis?.detail ||
-                            "Local human review is available once the live backend connects."}
+                          : approval.requiresBuyerConfirmation
+                            ? "Use Oasis for merchant context. Only the customer can authorize this purchase through their confirmation link."
+                            : data.oasis?.detail ||
+                              "Local human review is available once the live backend connects."}
                     </p>
                   </div>
                   {approval.oasisUrl ? (
@@ -1270,7 +1290,9 @@ export default function App() {
                 <div className="fallback-label">
                   {source === "demo"
                     ? "STATIC PREVIEW · DECISIONS ARE READ-ONLY"
-                    : "LOCAL HUMAN FALLBACK · RECORDED IN THE AUDIT LOG"}
+                    : approval.requiresBuyerConfirmation
+                      ? "CUSTOMER CONSENT REQUIRED · MERCHANT CANNOT APPROVE"
+                      : "LOCAL HUMAN FALLBACK · RECORDED IN THE AUDIT LOG"}
                 </div>
                 <div className="decision-buttons">
                   <button
@@ -1283,11 +1305,19 @@ export default function App() {
                   </button>
                   <button
                     className="button approve-button"
-                    disabled={busy || source !== "live"}
+                    disabled={
+                      busy ||
+                      source !== "live" ||
+                      approval.requiresBuyerConfirmation
+                    }
                     onClick={() => void decide(approval, "approved")}
                   >
                     <Check size={16} />
-                    {busy ? "Saving…" : "Confirm intent & approve"}
+                    {busy
+                      ? "Saving…"
+                      : approval.requiresBuyerConfirmation
+                        ? "Waiting for customer"
+                        : "Confirm intent & approve"}
                   </button>
                 </div>
                 <p className="modal-footnote">

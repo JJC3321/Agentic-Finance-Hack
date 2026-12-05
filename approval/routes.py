@@ -105,6 +105,17 @@ def route_to_oasis(action_id: str, handoff: OasisHandoff | None = None):
 
 @router.post("/{action_id}", response_model=ActionRecord)
 def review_action(action_id: str, review: Review):
+    if review.approved:
+        db = get_db()
+        action = db.actions.find_one({"_id": action_id})
+        if action and (
+            action.get("proposal", {}).get("agent_detected")
+            or db.buyer_notifications.find_one({"action_id": action_id})
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Customer confirmation is required. A merchant review cannot approve on the customer's behalf; use the customer confirmation link.",
+            )
     try:
         return resolve_action(action_id, approved=review.approved, reviewer=review.reviewer)
     except KeyError:

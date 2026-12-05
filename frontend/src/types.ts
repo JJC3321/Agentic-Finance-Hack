@@ -1,4 +1,31 @@
 export type Verdict = "allowed" | "blocked" | "escalated" | "info";
+export type AgentDetection = {
+  agent_detected: boolean;
+  agent_confidence: number;
+  agent_signals: string[];
+};
+export type BuyerConfirmation = AgentDetection & {
+  id: string;
+  token: string;
+  action_id: string;
+  order_id: string;
+  buyer_name: string;
+  item_name: string;
+  amount_cents: number;
+  channel: "email" | "sms" | "both";
+  recipient_email: string | null;
+  recipient_phone: string | null;
+  subject: string;
+  message: string;
+  confirm_url: string;
+  deny_url: string;
+  confirmation_url?: string;
+  confirm_api_url?: string;
+  deny_api_url?: string;
+  status: "sent" | "confirmed" | "denied";
+  delivery_status?: string;
+  delivery_detail?: string;
+};
 export type CheckoutRequest = {
   item: string;
   amount: number;
@@ -7,6 +34,14 @@ export type CheckoutRequest = {
   max_quantity: number;
   order_note: string;
   duplicate_of_existing: boolean;
+  buyer_name: string;
+  buyer_email: string;
+  buyer_phone: string;
+  notify_channel: "email" | "sms" | "both";
+  user_agent: string;
+  checkout_latency_ms: number;
+  headless_browser: boolean;
+  automation_headers: string[];
 };
 export type CheckoutResponse = {
   order_id: string;
@@ -24,6 +59,8 @@ export type CheckoutResponse = {
     expected?: string | null;
   }[];
   executed: boolean;
+  agent_detection: AgentDetection;
+  notification: BuyerConfirmation | null;
 };
 export type Evidence = { label: string; value: string; trusted?: boolean };
 export type AuditEvent = {
@@ -55,6 +92,8 @@ export type Approval = {
   oasisStatus?: "not_sent" | "sent" | "unavailable";
   oasisUrl?: string;
   evidence: Evidence[];
+  notification?: BuyerConfirmation;
+  requiresBuyerConfirmation?: boolean;
 };
 export type Dashboard = {
   runId: string;
@@ -62,6 +101,7 @@ export type Dashboard = {
   startedAt: string;
   events: AuditEvent[];
   approvals: Approval[];
+  notifications: BuyerConfirmation[];
   metrics: {
     collected: number;
     fraudBlocked: number;
