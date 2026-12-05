@@ -1,7 +1,7 @@
 import os
 import secrets
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from core.actions import resolve_action
@@ -16,6 +16,10 @@ router = APIRouter(prefix="/api/approvals")
 class Review(BaseModel):
     approved: bool
     reviewer: str = Field(min_length=1)
+
+
+class OasisHandoff(BaseModel):
+    operator_token: str = ""
 
 
 @router.get("", response_model=list[ActionRecord])
@@ -35,6 +39,16 @@ def dashboard_context():
         }
         for row in db.agent_state.find({"_id": {"$regex": "^oasis-request-"}})
     }
+    oasis_ready = bool(os.getenv("OASIS_API_KEY") and os.getenv("AR_SIEGE_OPERATOR_TOKEN"))
+    oasis_detail = (
+        "Ready to send context to your finance review room; your local decision stays available."
+        if oasis_ready else
+        "Oasis setup is incomplete. Use the audited local human decision below."
+        if os.getenv("OASIS_API_KEY") else
+        "Oasis is not connected. Use the audited local human decision below."
+    )
+    sandbox_fallback = db.actions.find_one({"decision.evidence.observed": {"$regex": "sandbox_unavailable"}}) is not None
+    oasis_sent = any(row.get("status") == "sent" for row in oasis_requests.values())
     return {
         "customers": {row["_id"]: {"name": row["name"]} for row in db.customers.find()},
         "invoices": {row["_id"]: {"amount_cents": row["amount_cents"]} for row in invoices},
@@ -44,21 +58,23 @@ def dashboard_context():
         "action_count": db.actions.count_documents({}),
         "blocked_count": db.actions.count_documents({"status": "blocked", "decision.fraud_amount": {"$gt": 0}}),
         "oasis_requests": oasis_requests,
+        "oasis": {"ready": oasis_ready, "detail": oasis_detail},
         "integrations": [
-            {"name": "MongoDB", "status": "connected" if os.getenv("MONGODB_URI") else "local", "detail": "Atlas system of record" if os.getenv("MONGODB_URI") else "In-memory MongoDB mock; data resets on restart"},
-            {"name": "Archil", "status": "configured" if os.getenv("ARCHIL_API_KEY") else "local", "detail": "Attachment inspection; inspect the sandbox evidence for execution provider"},
-            {"name": "Oasis", "status": "connected" if oasis_requests else "configured" if os.getenv("OASIS_API_KEY") else "unconfigured", "detail": "Human review teammate handoff" if os.getenv("OASIS_API_KEY") else "Local human fallback available"},
+            {"name": "MongoDB", "status": "connected" if os.getenv("MONGODB_URI") else "local", "detail": "Connected database stores this audit" if os.getenv("MONGODB_URI") else "Local in-memory store; resets on restart. Not Atlas."},
+            {"name": "Archil", "status": "fallback" if sandbox_fallback else "configured" if os.getenv("ARCHIL_API_KEY") else "local", "detail": "PDF quarantined; remote inspection did not complete" if sandbox_fallback else "Key configured; remote execution is not verified here" if os.getenv("ARCHIL_API_KEY") else "Quarantine fallback; no remote inspection"},
+            {"name": "Oasis", "status": "connected" if oasis_ready and oasis_sent else "configured" if oasis_ready else "local", "detail": "Review handoff delivered; decisions stay audited here" if oasis_ready and oasis_sent else "Ready to route; delivery not yet verified" if oasis_ready else "Local human approval; no Oasis handoff"},
         ],
     }
 
 
 @router.post("/{action_id}/oasis")
-def route_to_oasis(action_id: str, x_ar_siege_operator: str = Header(default="")):
+def route_to_oasis(action_id: str, handoff: OasisHandoff | None = None):
     if os.getenv("OASIS_API_KEY"):
         expected = os.getenv("AR_SIEGE_OPERATOR_TOKEN", "")
         if not expected:
             raise HTTPException(status_code=503, detail="Oasis handoff requires an operator passcode on the server. The action remains paused; use the local human fallback.")
-        if not secrets.compare_digest(x_ar_siege_operator, expected):
+        supplied = handoff.operator_token if handoff else ""
+        if not secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
             raise HTTPException(status_code=403, detail="Enter the operator passcode to send this request to Oasis.")
     try:
         return send_review(action_id)

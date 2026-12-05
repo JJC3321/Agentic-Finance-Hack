@@ -13,6 +13,8 @@ export type AuditEvent = {
   rule?: string;
   evidence: Evidence[];
   kind?: string;
+  actionId?: string;
+  policyRecheck?: "authorized" | "blocked";
 };
 export type Approval = {
   id: string;
@@ -43,4 +45,5 @@ export type Dashboard = {
     totalReceivable: number;
   };
   integrations: { name: string; status: string; detail: string }[];
+  oasis?: { ready: boolean; detail: string };
 };

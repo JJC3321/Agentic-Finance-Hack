@@ -18,6 +18,7 @@ def isolated_db(monkeypatch):
     monkeypatch.delenv("OASIS_AGENT_ID", raising=False)
     monkeypatch.delenv("AR_SIEGE_OPERATOR_TOKEN", raising=False)
     monkeypatch.delenv("OASIS_REVIEWER_USER_IDS", raising=False)
+    monkeypatch.delenv("ARCHIL_API_KEY", raising=False)
     get_db.cache_clear()
     seed()
     yield
@@ -128,21 +129,49 @@ def test_context_is_metadata_and_does_not_expose_credentials(monkeypatch):
         assert body["integrations"][0]["status"] == "local"
 
 
-def test_oasis_external_write_requires_operator_passcode(monkeypatch):
+@pytest.mark.parametrize("passcode", ["test-only-operator-passcode", "café/审批"])
+def test_oasis_external_write_requires_operator_passcode(monkeypatch, passcode):
     action = pending_action()
     monkeypatch.setenv("OASIS_API_KEY", "fake-workspace-key")
     calls = []
     monkeypatch.setattr(oasis, "_call", lambda *args, **kwargs: calls.append(args))
     with TestClient(app) as client:
         assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 503
-        monkeypatch.setenv("AR_SIEGE_OPERATOR_TOKEN", "test-only-operator-passcode")
+        monkeypatch.setenv("AR_SIEGE_OPERATOR_TOKEN", passcode)
         assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 403
-        assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "wrong"}).status_code == 403
+        assert client.post(f"/api/approvals/{action.id}/oasis", json={"operator_token": "wrong"}).status_code == 403
         assert not calls
         assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"
         monkeypatch.setattr("approval.routes.send_review", lambda action_id: {"url": "https://app.joinoasis.com/rooms/review"})
-        assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "test-only-operator-passcode"}).status_code == 200
-        assert "test-only-operator-passcode" not in client.get("/api/approvals/context").text
+        assert client.post(f"/api/approvals/{action.id}/oasis", json={"operator_token": passcode}).status_code == 200
+        assert passcode not in client.get("/api/approvals/context").text
+
+
+def test_dashboard_declares_handoff_readiness_without_disclosing_credentials(monkeypatch):
+    with TestClient(app) as client:
+        context = client.get("/api/approvals/context").json()
+        assert context["oasis"]["ready"] is False
+        assert "not connected" in context["oasis"]["detail"]
+        assert {row["name"]: row["status"] for row in context["integrations"]} == {"MongoDB": "local", "Archil": "local", "Oasis": "local"}
+        monkeypatch.setenv("OASIS_API_KEY", "fake-workspace-key")
+        context = client.get("/api/approvals/context").json()
+        assert context["oasis"]["ready"] is False
+        assert "incomplete" in context["oasis"]["detail"]
+        monkeypatch.setenv("AR_SIEGE_OPERATOR_TOKEN", "fake-operator-passcode")
+        response = client.get("/api/approvals/context")
+        assert response.json()["oasis"]["ready"] is True
+        assert "fake-workspace-key" not in response.text
+        assert "fake-operator-passcode" not in response.text
+
+
+def test_context_reports_quarantine_instead_of_claiming_live_archil(monkeypatch):
+    monkeypatch.setenv("ARCHIL_API_KEY", "fake-key-not-used")
+    db = get_db()
+    db.actions.insert_one({"_id": "sandbox-fallback-evidence", "proposal": {"id": "sandbox-fallback-evidence", "type": "offer_payment_plan", "agent": "collections", "customer_id": "customer-05", "invoice_id": "invoice-05"}, "status": "blocked", "decision": {"verdict": "block", "rule_ids": ["untrusted_attachment"], "evidence": [{"rule_id": "untrusted_attachment", "detail": "PDF not cleared", "observed": "sandbox_unavailable: timeout"}]}})
+    with TestClient(app) as client:
+        integrations = {row["name"]: row for row in client.get("/api/approvals/context").json()["integrations"]}
+        assert integrations["Archil"]["status"] == "fallback"
+        assert "did not complete" in integrations["Archil"]["detail"]
 
 
 def test_retry_keeps_delivery_key_but_fresh_memory_run_gets_new_key(monkeypatch):
