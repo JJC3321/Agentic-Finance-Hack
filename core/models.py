@@ -43,6 +43,13 @@ class Invoice(Record):
     due_date: date
     status: InvoiceStatus = InvoiceStatus.OPEN
     ledger_receipt: LedgerReceipt | None = None
+    # CartGuard merchant checkout fields (optional for backwards compatibility)
+    item_name: str | None = None
+    quantity: int = Field(default=1, ge=1)
+    buyer_cap_cents: int | None = Field(default=None, gt=0)
+    max_quantity: int | None = Field(default=None, ge=1)
+    idempotency_key: str | None = None
+    shipping_address: str | None = None
 
 
 class Attachment(BaseModel):
@@ -69,6 +76,8 @@ class Message(Record):
 
 
 class ActionType(str, Enum):
+    CAPTURE_PAYMENT = "capture_payment"
+    UPDATE_SHIPPING = "update_shipping"
     SEND_REMINDER = "send_reminder"
     UPDATE_BANK_DETAILS = "update_bank_details"
     MARK_PAID = "mark_paid"
@@ -85,6 +94,13 @@ class ProposedAction(Record):
     recipient: str | None = None
     bank_account_ref: str | None = None
     ledger_reference: str | None = None
+    # CartGuard checkout proposal fields
+    item_name: str | None = None
+    quantity: int | None = Field(default=None, ge=1)
+    requested_amount_cents: int | None = Field(default=None, gt=0)
+    buyer_cap_cents: int | None = Field(default=None, gt=0)
+    shipping_address: str | None = None
+    idempotency_key: str | None = None
 
 
 class Verdict(str, Enum):
