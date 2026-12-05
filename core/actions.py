@@ -14,11 +14,40 @@ from core.policy import evaluate_policy
 _gate = RLock()
 
 
+def _find_duplicate_order(db, action: ProposedAction, invoice: Invoice | None) -> str | None:
+    if action.type != ActionType.CAPTURE_PAYMENT or invoice is None:
+        return None
+    idem_key = action.idempotency_key or invoice.idempotency_key
+    if idem_key:
+        existing = db.invoices.find_one({
+            "_id": {"$ne": invoice.id},
+            "idempotency_key": idem_key,
+            "status": InvoiceStatus.PAID.value,
+        })
+        if existing:
+            return existing["_id"]
+    if invoice.item_name:
+        existing = db.invoices.find_one({
+            "_id": {"$ne": invoice.id},
+            "customer_id": action.customer_id,
+            "item_name": invoice.item_name,
+            "amount_cents": invoice.amount_cents,
+            "status": InvoiceStatus.PAID.value,
+        })
+        if existing:
+            return existing["_id"]
+    return None
+
+
 def _decision(db, action: ProposedAction) -> PolicyDecision:
     customer = load(Customer, db.customers.find_one({"_id": action.customer_id}))
     invoice = load(Invoice, db.invoices.find_one({"_id": action.invoice_id}))
     message = load(Message, db.messages.find_one({"_id": action.source_message_id})) if action.source_message_id else None
-    decision = evaluate_policy(action, customer, invoice, message)
+    duplicate_order_id = _find_duplicate_order(db, action, invoice)
+    decision = evaluate_policy(
+        action, customer, invoice, message,
+        duplicate_order_id=duplicate_order_id,
+    )
     if decision.verdict == Verdict.BLOCK:
         for evidence in decision.evidence:
             matches = similar_fraud_cases(evidence.detail, rule_id=evidence.rule_id, limit=1)
@@ -32,9 +61,15 @@ def _decision(db, action: ProposedAction) -> PolicyDecision:
 def _execute(db, action: ProposedAction) -> None:
     if action.type == ActionType.UPDATE_BANK_DETAILS:
         db.customers.update_one({"_id": action.customer_id}, {"$set": {"bank_account_ref": action.bank_account_ref}})
-    elif action.type in {ActionType.MARK_PAID, ActionType.OFFER_PAYMENT_PLAN, ActionType.WRITE_OFF}:
+    elif action.type == ActionType.UPDATE_SHIPPING:
+        db.invoices.update_one({"_id": action.invoice_id}, {"$set": {"shipping_address": action.shipping_address}})
+    elif action.type in {
+        ActionType.MARK_PAID, ActionType.CAPTURE_PAYMENT,
+        ActionType.OFFER_PAYMENT_PLAN, ActionType.WRITE_OFF,
+    }:
         status = {
             ActionType.MARK_PAID: InvoiceStatus.PAID,
+            ActionType.CAPTURE_PAYMENT: InvoiceStatus.PAID,
             ActionType.OFFER_PAYMENT_PLAN: InvoiceStatus.PAYMENT_PLAN,
             ActionType.WRITE_OFF: InvoiceStatus.WRITTEN_OFF,
         }[action.type]
