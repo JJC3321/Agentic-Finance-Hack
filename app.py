@@ -3,6 +3,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from agents.collections.agent import run_round as run_collections
 from agents.collections.batch import seed_sample_replies
@@ -20,11 +21,16 @@ async def lifespan(app):
 
 app = FastAPI(title="AR Siege", lifespan=lifespan)
 app.include_router(approval_router)
+_ROOT = Path(__file__).parent
+_DASHBOARD = _ROOT / "frontend" / "dist"
+if (_DASHBOARD / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=_DASHBOARD / "assets"), name="dashboard-assets")
 
 
 @app.get("/", include_in_schema=False)
 def index():
-    return FileResponse(Path(__file__).parent / "ui" / "index.html")
+    dashboard_index = _DASHBOARD / "index.html"
+    return FileResponse(dashboard_index if dashboard_index.is_file() else _ROOT / "ui" / "index.html")
 
 
 @app.post("/api/tick")

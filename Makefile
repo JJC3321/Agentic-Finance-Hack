@@ -3,7 +3,7 @@ VENV ?= .venv
 HOST ?= 127.0.0.1
 PORT ?= 8000
 
-.PHONY: setup run seed vector-index test
+.PHONY: setup run demo seed vector-index test
 
 setup: $(VENV)/.ready
 
@@ -14,6 +14,10 @@ $(VENV)/.ready: requirements.txt
 
 run: setup
 	$(VENV)/bin/python -m uvicorn app:app --host $(HOST) --port $(PORT)
+
+demo: setup
+	@if [ -f frontend/package-lock.json ]; then cd frontend && npm ci --no-audit --no-fund && npm run build; fi
+	$(VENV)/bin/python -m demo --host $(HOST) --port $(PORT)
 
 seed: setup
 	$(VENV)/bin/python -m seed.demo
