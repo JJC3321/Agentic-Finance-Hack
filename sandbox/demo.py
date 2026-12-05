@@ -25,6 +25,8 @@ def main():
         print("QUARANTINED — Archil unavailable; showing cached fixture findings, not a live inspection")
     else:
         print("QUARANTINED — no live inspection; human approval required")
+    if result["ran_in"] == "fallback":
+        print(f"Reason: {result['red_flags'][0]['evidence']}")
     print(json.dumps(result, indent=2, ensure_ascii=True))
 
 

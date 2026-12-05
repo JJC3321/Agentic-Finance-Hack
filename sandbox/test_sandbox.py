@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import unittest
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from . import inspect_attachment, inspect_pdf_attachment
 from .fixtures.generate import build_pdf
 from .inspector import (
     DEMO_DIGEST, DEMO_FIXTURE, DEMO_TRUSTED, INSPECT_COMMAND, PDF_DATA_PREFIX, SETUP_COMMAND,
+    _use_compatible_archil_timestamps,
 )
 
 
@@ -77,6 +79,7 @@ class InspectorTests(unittest.TestCase):
         default = inspect_pdf_attachment(self.attachment, "invoice.pdf", DEMO_TRUSTED)
         self.assertFalse(default["cached_fixture"])
         self.assertEqual(default["extracted_text"], "")
+        self.assertIn("ARCHIL_API_KEY is not configured", default["red_flags"][0]["evidence"])
 
         cached = inspect_pdf_attachment(self.attachment, "invoice.pdf", DEMO_TRUSTED, allow_demo_cache=True)
         self.assertEqual(cached["ran_in"], "fallback")
@@ -101,7 +104,28 @@ class InspectorTests(unittest.TestCase):
         result = inspect_pdf_attachment(self.attachment, "invoice.pdf")
         run.assert_awaited_once()
         self.assertEqual(result["red_flags"][0]["type"], "sandbox_unavailable")
+        self.assertIn("timed out", result["red_flags"][0]["evidence"])
         self.assertTrue(result["requires_human_approval"])
+
+    @patch.dict(os.environ, {"ARCHIL_API_KEY": "test-key"})
+    @patch("sandbox.inspector._run_archil", side_effect=ValueError("provider payload: test-key"))
+    def test_unavailable_reason_does_not_echo_provider_text(self, run):
+        result = inspect_pdf_attachment(self.attachment, "invoice.pdf")
+        run.assert_awaited_once()
+        self.assertEqual(
+            result["red_flags"][0]["evidence"], "Archil inspection failed (ValueError); review required."
+        )
+
+    @unittest.skipUnless(importlib.util.find_spec("archil"), "install sandbox/requirements.txt")
+    def test_sdk_parses_provider_nanosecond_timestamp(self):
+        from archil import _models
+
+        with patch.object(_models, "_parse_datetime", _models._parse_datetime):
+            _use_compatible_archil_timestamps()
+            self.assertEqual(
+                _models._parse_datetime("2026-12-05T15:56:16.981658989Z"),
+                datetime(2026, 12, 5, 15, 56, 16, 981658, tzinfo=timezone.utc),
+            )
 
     @patch.dict(os.environ, {"ARCHIL_API_KEY": "test-key"})
     @patch("sandbox.inspector._run_archil")
@@ -111,7 +135,8 @@ class InspectorTests(unittest.TestCase):
         self.assertEqual(result["red_flags"][0]["type"], "attachment_unsupported")
 
     @patch.dict(os.environ, {"ARCHIL_API_KEY": "test-key"})
-    def test_remote_isolation_lifecycle(self):
+    @patch("sandbox.inspector._use_compatible_archil_timestamps")
+    def test_remote_isolation_lifecycle(self, _compat):
         archil = MagicMock()
         module = patch.dict(sys.modules, {"archil": SimpleNamespace(Archil=archil)})
         module.start()
