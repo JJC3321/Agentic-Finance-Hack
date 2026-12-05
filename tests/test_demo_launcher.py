@@ -46,6 +46,7 @@ def test_demo_requests_vector_index_only_for_atlas(monkeypatch, capsys, configur
     demo.main()
 
     out = capsys.readouterr().out
+    assert calls.server.call_args.args[0].proxy_headers is False
     calls.server.return_value.run.assert_called_once_with()
     if not configured:
         assert out == ""

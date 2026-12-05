@@ -389,7 +389,8 @@ def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
         assert again.status_code == 409
 
 
-def test_chargeback_receipt_requires_consent_and_matches_exported_evidence(monkeypatch):
+@pytest.mark.parametrize("approval_endpoint", ["confirm", "respond"])
+def test_chargeback_receipt_requires_consent_and_matches_exported_evidence(monkeypatch, approval_endpoint):
     monkeypatch.setenv("CARTGUARD_MERCHANT_NAME", "Studio Gear")
     monkeypatch.setenv("CARTGUARD_OPERATOR_TOKEN", "test-operator")
     with TestClient(app, client=("203.0.113.10", 50000)) as client:
@@ -418,7 +419,10 @@ def test_chargeback_receipt_requires_consent_and_matches_exported_evidence(monke
         auth = ("merchant", "test-operator")
         assert client.get(url, auth=auth).status_code == 404
 
-        result = client.post(confirm, json={"consent": True}, headers={"User-Agent": "Consent Browser/1.0"})
+        result = client.post(
+            f"/api/confirmations/{token}/{approval_endpoint}", json={"approved": True, "consent": True},
+            headers={"User-Agent": "Consent Browser/1.0", "X-Forwarded-For": "198.51.100.42"},
+        )
         assert result.status_code == 200
         assert result.json()["action"]["status"] == "executed"
         assert "chargeback_evidence" not in result.json()["action"]
@@ -445,6 +449,7 @@ def test_chargeback_receipt_requires_consent_and_matches_exported_evidence(monke
         assert receipt["confirmed_at"] == result.json()["confirmation"]["responded_at"]
         assert receipt["identity_proof"]["channel"] == "sms"
         assert receipt["identity_proof"]["ip_address"] == "203.0.113.10"
+        assert receipt["identity_proof"]["forwarded_for"] == "198.51.100.42"
         assert receipt["identity_proof"]["user_agent"] == "Consent Browser/1.0"
         assert receipt["identity_proof"]["recipient_phone"] == "+15550101010"
 

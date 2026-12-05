@@ -311,7 +311,7 @@ def _find_confirmation(token: str) -> dict | None:
 
 def respond_to_confirmation(token: str, *, approved: bool, consent: bool = False,
                             channel: str | None = None, ip_address: str | None = None,
-                            user_agent: str | None = None) -> dict:
+                            user_agent: str | None = None, forwarded_for: str | None = None) -> dict:
     db = get_db()
     row = _find_confirmation(token)
     if row is None:
@@ -333,7 +333,7 @@ def respond_to_confirmation(token: str, *, approved: bool, consent: bool = False
         conf.action_id, approved=approved, reviewer=reviewer,
         signed_receipt=sign_receipt(
             conf, channel=delivery, timestamp=responded_at.isoformat().replace("+00:00", "Z"),
-            ip_address=ip_address, user_agent=user_agent,
+            ip_address=ip_address, user_agent=user_agent, forwarded_for=forwarded_for,
         ) if approved else None,
         agent_detection={
             "agent_detected": conf.agent_detected,

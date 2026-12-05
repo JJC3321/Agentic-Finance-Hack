@@ -132,6 +132,8 @@ cd frontend && npm run build
 
 The receipt hash covers the UTF-8 JSON payload, with sorted keys, ASCII escapes, and no separator whitespace. It detects changes relative to the recorded digest; it isn't an independent digital signature or proof of a cardholder's identity. CartGuard records which confirmation link was used; it does not issue a separate verification code. The receipt supports dispute review but does not guarantee enforceability or a favorable chargeback outcome.
 
+The receipt's `ip_address` is the direct connection peer, which may be a proxy. Any `X-Forwarded-For` value is stored separately as unverified `forwarded_for`. If starting Uvicorn directly, pass `--no-proxy-headers`, as the included launchers do.
+
 Set `CARTGUARD_MERCHANT_NAME` to the name buyers should see in their consent (default: CartGuard). For MongoDB or non-preview delivery, export requires a `CARTGUARD_OPERATOR_TOKEN` (or `AR_SIEGE_OPERATOR_TOKEN`) and serves the packet via HTTP Basic auth (any username; token as password). Use HTTPS and share packets only with authorized parties; they contain buyer and device information.
 
 ## Optional Configuration

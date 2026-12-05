@@ -27,7 +27,7 @@ def verify_receipt(receipt: dict) -> bool:
 
 
 def sign_receipt(conf: BuyerConfirmation, *, channel: str, timestamp: str, ip_address: str | None,
-                 user_agent: str | None) -> dict:
+                 user_agent: str | None, forwarded_for: str | None) -> dict:
     payload = {
         "version": 1,
         "action_id": conf.action_id,
@@ -50,6 +50,7 @@ def sign_receipt(conf: BuyerConfirmation, *, channel: str, timestamp: str, ip_ad
             "recipient_phone": conf.recipient_phone if channel in {"sms", "both"} else None,
             "ip_address": ip_address,
             "user_agent": user_agent,
+            **({"forwarded_for": forwarded_for} if forwarded_for is not None else {}),
         },
     }
     return {"payload": payload, "sha256": receipt_digest(payload)}

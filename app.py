@@ -123,6 +123,7 @@ def confirm_purchase(token: str, request: Request, body: ConfirmationConsentRequ
         return respond_to_confirmation(
             token, approved=True, consent=body.consent if body else False,
             ip_address=request.client.host if request.client else None,
+            forwarded_for=", ".join(request.headers.getlist("x-forwarded-for")) if "x-forwarded-for" in request.headers else None,
             user_agent=request.headers.get("user-agent"),
         )
     except KeyError:
@@ -147,6 +148,7 @@ def respond_purchase(token: str, body: ConfirmationResponseRequest, request: Req
         return respond_to_confirmation(
             token, approved=body.approved, consent=body.consent, channel=body.channel,
             ip_address=request.client.host if request.client else None,
+            forwarded_for=", ".join(request.headers.getlist("x-forwarded-for")) if "x-forwarded-for" in request.headers else None,
             user_agent=request.headers.get("user-agent"),
         )
     except KeyError:
