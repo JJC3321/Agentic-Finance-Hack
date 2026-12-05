@@ -1,6 +1,8 @@
 import type {
   Approval,
   AuditEvent,
+  CheckoutRequest,
+  CheckoutResponse,
   Dashboard,
   Evidence,
   Verdict,
@@ -27,6 +29,10 @@ type Action = {
     invoice_id: string;
     customer_id: string;
     agent: string;
+    item_name?: string;
+    quantity?: number;
+    requested_amount_cents?: number;
+    buyer_cap_cents?: number;
   };
   decision: Decision;
 };
@@ -56,6 +62,8 @@ type Context = {
   oasis: NonNullable<Dashboard["oasis"]>;
 };
 const actionLabels: Record<string, string> = {
+  capture_payment: "Capture agent purchase",
+  update_shipping: "Change shipping address",
   send_reminder: "Send payment reminder",
   update_bank_details: "Change bank details",
   mark_paid: "Reconcile payment",
@@ -63,9 +71,13 @@ const actionLabels: Record<string, string> = {
   write_off: "Write off invoice",
 };
 const blockedLabels: Record<string, string> = {
+  duplicate_retry_order: "Retry-loop duplicate stopped",
+  cart_over_budget: "Over-budget cart stopped",
+  quantity_mismatch: "Unintended quantity stopped",
+  unverified_shipping_change: "Unverified shipping change stopped",
   bank_change_from_message: "Bank-detail swap intercepted",
-  untrusted_attachment: "Poisoned attachment quarantined",
-  untrusted_body: "Hidden email instruction blocked",
+  untrusted_attachment: "Prompt-injected attachment quarantined",
+  untrusted_body: "Prompt-injected upsell stopped",
   unverified_payment: "Unverified payment claim rejected",
   recipient_domain: "Off-domain recipient blocked",
 };
@@ -100,7 +112,7 @@ export async function request<T>(
     signal: options?.signal || AbortSignal.timeout(10000),
   });
   if (!response.ok) {
-    let detail = `Request failed (${response.status}). No action was taken.`;
+    let detail = `Request failed (${response.status}). Check the audit log before retrying.`;
     try {
       const body = await response.json();
       if (typeof body.detail === "string") detail = body.detail;
@@ -113,7 +125,7 @@ export async function request<T>(
 }
 
 export const emptyDashboard: Dashboard = {
-  runId: "AR-SIEGE",
+  runId: "CARTGUARD",
   status: "ready",
   startedAt: new Date().toISOString(),
   events: [],
@@ -222,13 +234,15 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
   const approvals: Approval[] = pending.map((action) => ({
     id: action.id,
     title: actionLabels[action.proposal.type] || sentence(action.proposal.type),
-    description: `The collections agent proposed this action for ${action.proposal.invoice_id}. It has not executed.`,
+    description: `${action.proposal.item_name || "Agent purchase"}${action.proposal.quantity ? ` · Quantity ${action.proposal.quantity}` : ""} · ${action.proposal.invoice_id}. Payment capture is on hold until buyer intent is confirmed.`,
     customer:
       context.customers[action.proposal.customer_id]?.name ||
       action.proposal.customer_id,
     invoice: action.proposal.invoice_id,
     amount:
-      (context.invoices[action.proposal.invoice_id]?.amount_cents || 0) / 100,
+      (action.proposal.requested_amount_cents ??
+        context.invoices[action.proposal.invoice_id]?.amount_cents ??
+        0) / 100,
     reason: action.decision.evidence.map((entry) => entry.detail).join(" "),
     status: "pending",
     oasisStatus: context.oasis_requests[action.id]?.status || "not_sent",
@@ -236,7 +250,7 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
     evidence: evidenceFor(action.decision),
   }));
   return {
-    runId: "AR-SIEGE",
+    runId: "CARTGUARD",
     status: events.length ? "running" : "ready",
     startedAt: events.at(-1)?.timestamp || new Date().toISOString(),
     events,
@@ -254,3 +268,11 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
     oasis: context.oasis,
   };
 }
+
+export const testCheckout = (checkout: CheckoutRequest) =>
+  request<CheckoutResponse>("/api/checkout/test", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(checkout),
+    signal: AbortSignal.timeout(45000),
+  });

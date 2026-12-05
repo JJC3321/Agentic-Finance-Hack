@@ -18,6 +18,7 @@ def isolated_db(monkeypatch):
     monkeypatch.delenv("OASIS_ROOM_ID", raising=False)
     monkeypatch.delenv("OASIS_AGENT_ID", raising=False)
     monkeypatch.delenv("AR_SIEGE_OPERATOR_TOKEN", raising=False)
+    monkeypatch.delenv("CARTGUARD_OPERATOR_TOKEN", raising=False)
     monkeypatch.delenv("OASIS_REVIEWER_USER_IDS", raising=False)
     monkeypatch.delenv("ARCHIL_API_KEY", raising=False)
     get_db.cache_clear()
@@ -69,9 +70,11 @@ def test_real_request_shape_idempotency_and_no_implicit_execution(monkeypatch):
         assert path == "/rooms/review-room/messages"
         payload = kwargs["json"]
         assert payload["mentions"] == ["finance-teammate"]
-        assert payload["idempotency_key"].startswith("ar-siege-review-")
+        assert payload["idempotency_key"].startswith("cartguard-review-")
         assert f"https://dashboard.example/?approval={action.id}" in payload["content"]
         assert "high_value_approval" in payload["content"]
+        assert "CARTGUARD — CONFIRM BUYER INTENT BEFORE CAPTURE" in payload["content"]
+        assert "A teammate response cannot approve it" in payload["content"]
         assert get_db().customers.find_one({"_id": "customer-05"})["name"] in payload["content"]
         return {"id": "real-message-id"}
 
@@ -131,14 +134,15 @@ def test_context_is_metadata_and_does_not_expose_credentials(monkeypatch):
 
 
 @pytest.mark.parametrize("passcode", ["test-only-operator-passcode", "café/审批"])
-def test_oasis_external_write_requires_operator_passcode(monkeypatch, passcode):
+@pytest.mark.parametrize("token_name", ["CARTGUARD_OPERATOR_TOKEN", "AR_SIEGE_OPERATOR_TOKEN"])
+def test_oasis_external_write_requires_operator_passcode(monkeypatch, passcode, token_name):
     action = pending_action()
     monkeypatch.setenv("OASIS_API_KEY", "fake-workspace-key")
     calls = []
     monkeypatch.setattr(oasis, "_call", lambda *args, **kwargs: calls.append(args))
     with TestClient(app) as client:
         assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 503
-        monkeypatch.setenv("AR_SIEGE_OPERATOR_TOKEN", passcode)
+        monkeypatch.setenv(token_name, passcode)
         assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 403
         assert client.post(f"/api/approvals/{action.id}/oasis", json={"operator_token": "wrong"}).status_code == 403
         assert not calls

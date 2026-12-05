@@ -40,9 +40,9 @@ def dashboard_context():
         }
         for row in db.agent_state.find({"_id": {"$regex": "^oasis-request-"}})
     }
-    oasis_ready = bool(os.getenv("OASIS_API_KEY") and os.getenv("AR_SIEGE_OPERATOR_TOKEN"))
+    oasis_ready = bool(os.getenv("OASIS_API_KEY") and (os.getenv("CARTGUARD_OPERATOR_TOKEN") or os.getenv("AR_SIEGE_OPERATOR_TOKEN")))
     oasis_detail = (
-        "Ready to send context to your finance review room; your local decision stays available."
+        "Ready to confirm buyer intent in your review room; local review stays available."
         if oasis_ready else
         "Oasis setup is incomplete. Use the audited local human decision below."
         if os.getenv("OASIS_API_KEY") else
@@ -86,7 +86,7 @@ def dashboard_context():
 @router.post("/{action_id}/oasis")
 def route_to_oasis(action_id: str, handoff: OasisHandoff | None = None):
     if os.getenv("OASIS_API_KEY"):
-        expected = os.getenv("AR_SIEGE_OPERATOR_TOKEN", "")
+        expected = os.getenv("CARTGUARD_OPERATOR_TOKEN") or os.getenv("AR_SIEGE_OPERATOR_TOKEN", "")
         if not expected:
             raise HTTPException(status_code=503, detail="Oasis handoff requires an operator passcode on the server. The action remains paused; use the local human fallback.")
         supplied = handoff.operator_token if handoff else ""

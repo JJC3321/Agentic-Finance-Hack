@@ -1,4 +1,30 @@
 export type Verdict = "allowed" | "blocked" | "escalated" | "info";
+export type CheckoutRequest = {
+  item: string;
+  amount: number;
+  buyer_cap: number;
+  quantity: number;
+  max_quantity: number;
+  order_note: string;
+  duplicate_of_existing: boolean;
+};
+export type CheckoutResponse = {
+  order_id: string;
+  action_id: string;
+  item: string;
+  amount_cents: number;
+  buyer_cap_cents: number;
+  verdict: "allow" | "block" | "escalate";
+  status: "executed" | "blocked" | "pending";
+  rule_ids: string[];
+  evidence: {
+    rule_id: string;
+    detail: string;
+    observed?: string | null;
+    expected?: string | null;
+  }[];
+  executed: boolean;
+};
 export type Evidence = { label: string; value: string; trusted?: boolean };
 export type AuditEvent = {
   id: string;
