@@ -1036,7 +1036,18 @@ export default function App() {
                     </button>
                   )}
                 </div>
-                {source !== "demo" && approval.oasisStatus !== "sent" && <label className="operator-passcode">Oasis operator passcode<input type="password" autoComplete="off" value={operatorToken} onChange={event => setOperatorToken(event.target.value)} placeholder="Required when Oasis is configured" /></label>}
+                {source !== "demo" && approval.oasisStatus !== "sent" && (
+                  <label className="operator-passcode">
+                    Oasis operator passcode
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={operatorToken}
+                      onChange={(event) => setOperatorToken(event.target.value)}
+                      placeholder="Required when Oasis is configured"
+                    />
+                  </label>
+                )}
                 {error && (
                   <div className="error-box" role="alert">
                     {error}

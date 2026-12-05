@@ -2409,7 +2409,26 @@ main {
     bottom: 15px;
   }
 }
-.operator-passcode{display:flex;flex-direction:column;gap:7px;margin-top:13px;font-size:9px;color:#879a73}.operator-passcode input{font:inherit;font-size:11px;padding:9px 10px;background:#fff;border:1px solid #dce5d1;border-radius:5px;color:#536b43}.operator-passcode input::placeholder{color:#b0bba5}
+.operator-passcode {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 13px;
+  font-size: 9px;
+  color: #879a73;
+}
+.operator-passcode input {
+  font: inherit;
+  font-size: 11px;
+  padding: 9px 10px;
+  background: #fff;
+  border: 1px solid #dce5d1;
+  border-radius: 5px;
+  color: #536b43;
+}
+.operator-passcode input::placeholder {
+  color: #b0bba5;
+}
 .approval-picker {
   display: flex;
   flex-direction: column;

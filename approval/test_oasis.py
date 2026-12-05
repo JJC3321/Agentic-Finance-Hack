@@ -123,7 +123,7 @@ def test_context_is_metadata_and_does_not_expose_credentials(monkeypatch):
         body = response.json()
         assert body["customers"]["customer-05"]["name"] == get_db().customers.find_one({"_id": "customer-05"})["name"]
         assert body["invoices"]["invoice-05"]["amount_cents"] == 720000
-        assert body["invoice_count"] == 20
+        assert body["invoice_count"] == get_db().invoices.count_documents({})
         assert "not-a-real-key" not in response.text
         assert body["integrations"][0]["status"] == "local"
 
@@ -140,6 +140,9 @@ def test_oasis_external_write_requires_operator_passcode(monkeypatch):
         assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "wrong"}).status_code == 403
         assert not calls
         assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"
+        monkeypatch.setattr("approval.routes.send_review", lambda action_id: {"url": "https://app.joinoasis.com/rooms/review"})
+        assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "test-only-operator-passcode"}).status_code == 200
+        assert "test-only-operator-passcode" not in client.get("/api/approvals/context").text
 
 
 def test_retry_keeps_delivery_key_but_fresh_memory_run_gets_new_key(monkeypatch):
