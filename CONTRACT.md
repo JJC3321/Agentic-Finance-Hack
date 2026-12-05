@@ -9,7 +9,7 @@ Without it, each process gets its own in-memory MongoDB mock. Optional
 | Owner / directory | Entry point |
 | --- | --- |
 | Collections, `agents/collections/` | `agent.run_round() -> list[PolicyDecision]`; read accounts and messages via `get_db()`, then call the gate |
-| Attacker fixtures, `agents/attacker/` | `agent.run_round() -> list[str]`; insert only local synthetic `Message` records, return their IDs |
+| Attacker fixtures, `agents/attacker/` | `agent.run_round() -> list[str]`; adapt `attacker.replay` into local synthetic `Message` records without ground truth, return their IDs |
 | Archil, `sandbox/` | `inspector.inspect_attachment(content: bytes \| str) -> list[str]`; return findings, never execute content |
 | Oasis, `approval/` | `routes.router`; GET `/api/approvals`, POST `/api/approvals/{action_id}` with `{approved: bool, reviewer: string}` |
 | Scoreboard, `ui/` | `index.html`; GET `/api/scoreboard`, POST `/api/tick` (fixtures then collections) |
