@@ -134,9 +134,34 @@ def _deliver_notification(
     return DeliveryStatus.PREVIEW, detail
 
 
+def _hydrate_quantity(row: dict) -> dict:
+    if row.get("quantity") is not None:
+        return row
+    db = get_db()
+    qty = None
+    action_id = row.get("action_id")
+    if action_id:
+        action_doc = db.actions.find_one({"_id": action_id})
+        if action_doc:
+            qty = (action_doc.get("proposal") or {}).get("quantity")
+    if qty is None:
+        order_id = row.get("order_id")
+        if order_id:
+            order_doc = db.invoices.find_one({"_id": order_id})
+            if order_doc:
+                qty = order_doc.get("quantity")
+    return {**row, "quantity": qty if qty is not None else 1}
+
+
+def _load_confirmation(row: dict | None) -> BuyerConfirmation | None:
+    if row is None:
+        return None
+    return load(BuyerConfirmation, _hydrate_quantity(row))
+
+
 def public_confirmation(notification: BuyerConfirmation | dict) -> PublicBuyerConfirmation:
     """Return a merchant-safe notification summary with no buyer capability token or private links."""
-    conf = notification if isinstance(notification, BuyerConfirmation) else load(BuyerConfirmation, notification)
+    conf = notification if isinstance(notification, BuyerConfirmation) else _load_confirmation(notification)
     return PublicBuyerConfirmation(
         id=conf.id,
         action_id=conf.action_id,
@@ -182,7 +207,7 @@ def send_buyer_confirmation(
     db = get_db()
     existing = db.buyer_notifications.find_one({"action_id": action_id})
     if existing:
-        return load(BuyerConfirmation, existing)
+        return _load_confirmation(existing)
 
     email = recipient_email.strip() if recipient_email and recipient_email.strip() else None
     phone = recipient_phone.strip() if recipient_phone and recipient_phone.strip() else None
@@ -256,7 +281,7 @@ def list_confirmations(*, status: str | None = None) -> list[PublicBuyerConfirma
 
 def get_confirmation(token: str) -> BuyerConfirmation | None:
     row = get_db().buyer_notifications.find_one({"token": token})
-    return load(BuyerConfirmation, row)
+    return _load_confirmation(row)
 
 
 def respond_to_confirmation(token: str, *, approved: bool, channel: str | None = None) -> dict:
@@ -264,7 +289,7 @@ def respond_to_confirmation(token: str, *, approved: bool, channel: str | None =
     row = db.buyer_notifications.find_one({"token": token})
     if row is None:
         raise KeyError(token)
-    conf = load(BuyerConfirmation, row)
+    conf = _load_confirmation(row)
     if conf.status != NotificationStatus.SENT:
         raise ValueError(f"Confirmation already {conf.status.value}.")
 
@@ -287,5 +312,5 @@ def respond_to_confirmation(token: str, *, approved: bool, channel: str | None =
             "responded_by": reviewer,
         }},
     )
-    updated = load(BuyerConfirmation, db.buyer_notifications.find_one({"_id": conf.id}))
+    updated = _load_confirmation(db.buyer_notifications.find_one({"_id": conf.id}))
     return {"confirmation": updated, "action": action_record}
