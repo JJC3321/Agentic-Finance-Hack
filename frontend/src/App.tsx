@@ -241,8 +241,9 @@ export default function App() {
       ),
     [data.events, filter, query, tab],
   );
+  const visibleEvents = filtered.slice(0, 30);
   const selected =
-    data.events.find((item) => item.id === selectedId) || filtered[0];
+    visibleEvents.find((item) => item.id === selectedId) || visibleEvents[0];
   const blocked = data.events.filter((item) => item.verdict === "blocked");
   const latestRecheck = data.events.find((item) => item.policyRecheck);
   const oasisReady = source === "live" && Boolean(data.oasis?.ready);
@@ -252,69 +253,39 @@ export default function App() {
   );
 
   async function decide(item: Approval, decision: "approved" | "denied") {
+    if (source !== "live") return;
     setBusy(true);
     setError("");
     try {
-      if (source !== "demo") {
-        const result = await request<{ status: string }>(
-          `/api/approvals/${encodeURIComponent(item.id)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              approved: decision === "approved",
-              reviewer: "dashboard-human",
-            }),
-          },
-        );
-        const updated = await loadDashboard();
-        setData(updated);
-        const reviewed = updated.events.find(
-          (event) => event.actionId === item.id && event.policyRecheck,
-        );
-        if (reviewed) {
-          setSelectedId(reviewed.id);
-          setFilter("all");
-          setQuery("");
-          setTab("Audit trail");
-        }
-        setApprovalOpen(false);
-        setNotice(
-          result.status === "blocked"
-            ? "Human approved → policy recheck blocked execution. No change was made."
-            : decision === "approved"
-              ? "Human approved → policy recheck passed → execution authorized."
-              : "Human denied. No action was executed.",
-        );
-        return;
+      const result = await request<{ status: string }>(
+        `/api/approvals/${encodeURIComponent(item.id)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            approved: decision === "approved",
+            reviewer: "dashboard-human",
+          }),
+        },
+      );
+      const updated = await loadDashboard();
+      setData(updated);
+      const reviewed = updated.events.find(
+        (event) => event.actionId === item.id && event.policyRecheck,
+      );
+      if (reviewed) {
+        setSelectedId(reviewed.id);
+        setFilter("all");
+        setQuery("");
+        setTab("Audit trail");
       }
-      setData((previous) => ({
-        ...previous,
-        approvals: previous.approvals.map((a) =>
-          a.id === item.id ? { ...a, status: decision } : a,
-        ),
-        events: [
-          {
-            id: `human-${Date.now()}`,
-            timestamp: new Date().toISOString(),
-            title:
-              decision === "approved"
-                ? "Human confirmed buyer intent"
-                : "Human declined checkout",
-            description: `${item.customer} · ${item.invoice}. Decision recorded by the merchant via dashboard${source === "demo" ? " (demo only)" : ""}.`,
-            actor: "Merchant operator",
-            verdict: "info",
-            rule: "HUMAN-001 · Explicit human decision",
-            evidence: [{ label: "Decision", value: decision, trusted: true }],
-          },
-          ...previous.events,
-        ],
-      }));
       setApprovalOpen(false);
       setNotice(
-        source === "demo"
-          ? `Demo decision: ${decision}. No real action was executed.`
-          : `Decision recorded: ${decision}.`,
+        result.status === "blocked"
+          ? "Human approved → policy recheck blocked execution. No change was made."
+          : decision === "approved"
+            ? "Human approved → policy recheck passed → execution authorized."
+            : "Human denied. No action was executed.",
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Decision failed");
@@ -428,15 +399,10 @@ export default function App() {
   }
 
   async function runRound() {
+    if (source === "demo") return;
     setBusy(true);
     setError("");
     try {
-      if (source === "demo") {
-        setNotice(
-          "Demo simulation is already running. Remove ?demo=1 to run the actual agent.",
-        );
-        return;
-      }
       await request("/api/tick", { method: "POST" });
       setData(await loadDashboard());
       setSource("live");
@@ -581,7 +547,12 @@ export default function App() {
               </button>
               <button
                 className="button run-button"
-                disabled={busy || source === "connecting"}
+                disabled={busy || source === "connecting" || source === "demo"}
+                title={
+                  source === "demo"
+                    ? "Static preview — controls are read-only"
+                    : undefined
+                }
                 onClick={() => void runRound()}
               >
                 <Play size={13} />
@@ -871,7 +842,7 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    filtered.slice(0, 30).map((event) => {
+                    visibleEvents.map((event) => {
                       const Icon = icons[event.verdict];
                       return (
                         <button
@@ -1299,13 +1270,13 @@ export default function App() {
                 )}
                 <div className="fallback-label">
                   {source === "demo"
-                    ? "DEMO DECISION · DOES NOT EXECUTE REAL ACTIONS"
+                    ? "STATIC PREVIEW · DECISIONS ARE READ-ONLY"
                     : "LOCAL HUMAN FALLBACK · RECORDED IN THE AUDIT LOG"}
                 </div>
                 <div className="decision-buttons">
                   <button
                     className="button deny-button"
-                    disabled={busy}
+                    disabled={busy || source !== "live"}
                     onClick={() => void decide(approval, "denied")}
                   >
                     <X size={16} />
@@ -1313,9 +1284,7 @@ export default function App() {
                   </button>
                   <button
                     className="button approve-button"
-                    disabled={
-                      busy || source === "offline" || source === "connecting"
-                    }
+                    disabled={busy || source !== "live"}
                     onClick={() => void decide(approval, "approved")}
                   >
                     <Check size={16} />
