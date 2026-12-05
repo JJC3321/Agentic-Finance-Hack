@@ -5,7 +5,7 @@ from pymongo.errors import DuplicateKeyError
 from core.db import document, get_db, load
 from core.fraud import similar_fraud_cases
 from core.models import (
-    ActionRecord, ActionStatus, ActionType, AuditEvent, Customer, Invoice,
+    ActionRecord, ActionStatus, ActionType, AuditEvent, Customer, Evidence, Invoice,
     InvoiceStatus, Message, PolicyDecision, ProposedAction, Verdict,
 )
 from core.policy import evaluate_policy
@@ -106,7 +106,8 @@ def submit_action(action: ProposedAction) -> PolicyDecision:
         return decision
 
 
-def resolve_action(action_id: str, *, approved: bool, reviewer: str) -> ActionRecord:
+def resolve_action(action_id: str, *, approved: bool, reviewer: str, signed_receipt: dict | None = None,
+                   agent_detection: dict | None = None, delivery_status: str | None = None) -> ActionRecord:
     db = get_db()
     with _gate:
         record = load(ActionRecord, db.actions.find_one({"_id": action_id}))
@@ -115,16 +116,45 @@ def resolve_action(action_id: str, *, approved: bool, reviewer: str) -> ActionRe
         if record.status != ActionStatus.PENDING:
             raise ValueError("Action is not pending.")
         decision = _decision(db, record.proposal) if approved else record.decision
+        if signed_receipt is not None and decision.verdict != Verdict.BLOCK:
+            terms = signed_receipt["payload"]["order_terms"]
+            proposal = record.proposal
+            invoice = db.invoices.find_one({"_id": proposal.invoice_id})
+            if (
+                terms["order_id"] != proposal.invoice_id
+                or terms["item"] != (proposal.item_name or invoice.get("item_name"))
+                or terms["quantity"] != (proposal.quantity or invoice.get("quantity", 1))
+                or terms["amount_cents"] != (proposal.requested_amount_cents or invoice["amount_cents"])
+                or terms["amount_cents"] != invoice["amount_cents"]
+                or (invoice.get("item_name") is not None and terms["item"] != invoice["item_name"])
+                or terms["quantity"] != invoice.get("quantity", 1)
+            ):
+                rule = "consented_terms_changed"
+                decision = PolicyDecision(verdict=Verdict.BLOCK, rule_ids=[rule], evidence=[
+                    Evidence(rule_id=rule, detail="Order terms no longer match what the buyer confirmed."),
+                ])
         record.decision = decision
         record.status = (
             ActionStatus.REJECTED if not approved
             else ActionStatus.BLOCKED if decision.verdict == Verdict.BLOCK
             else ActionStatus.EXECUTED
         )
-        query = {"_id": action_id, "status": ActionStatus.PENDING.value}
-        if not db.actions.replace_one(query, document(record)).modified_count:
-            raise ValueError("Action is not pending.")
         authorized = record.status == ActionStatus.EXECUTED
+        resolved = document(record)
+        query = {"_id": action_id, "status": ActionStatus.PENDING.value, "chargeback_evidence": {"$exists": False}}
+        if signed_receipt is not None:
+            resolved["chargeback_evidence"] = {
+                "receipt": signed_receipt,
+                "notification_delivery_status": delivery_status,
+                "agent_detection": agent_detection,
+                "final_policy_recheck": {
+                    "status": record.status.value,
+                    "execution_authorized": authorized,
+                    "decision": decision.model_dump(mode="json"),
+                },
+            }
+        if not db.actions.replace_one(query, resolved).modified_count:
+            raise ValueError("Action is not pending.")
         _audit(db, record.proposal, decision, record.status, reviewer, authorized=authorized)
         if authorized:
             _execute(db, record.proposal)

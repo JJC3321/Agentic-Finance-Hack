@@ -148,6 +148,7 @@ class ActionRecord(Record):
     proposal: ProposedAction
     decision: PolicyDecision
     status: ActionStatus
+    chargeback_evidence: dict | None = Field(default=None, exclude=True, repr=False)
 
 
 class AuditEvent(Record):
@@ -211,6 +212,8 @@ class BuyerConfirmation(Record):
     order_id: str
     customer_id: str
     buyer_name: str
+    merchant_name: str = "CartGuard"
+    consent_statement: str = ""
     item_name: str
     quantity: int = Field(default=1, ge=1)
     amount_cents: int = Field(gt=0)

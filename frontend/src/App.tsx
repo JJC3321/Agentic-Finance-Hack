@@ -10,6 +10,7 @@ import {
   CircleDollarSign,
   Clock3,
   Database,
+  Download,
   ExternalLink,
   FileCheck2,
   Fingerprint,
@@ -988,6 +989,15 @@ export default function App() {
                           ? "Capture on hold. Confirm buyer intent to continue."
                           : "Decision recorded in the audit trail."}
                     </div>
+                    {source === "live" && selected.chargebackEvidenceAvailable && selected.actionId && (
+                      <a
+                        className="button secondary chargeback-download"
+                        href={`/api/chargeback-evidence/${encodeURIComponent(selected.actionId)}`}
+                      >
+                        <Download size={16} />
+                        Download Chargeback Evidence Packet
+                      </a>
+                    )}
                   </>
                 ) : (
                   <div className="empty-state">

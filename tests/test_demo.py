@@ -377,7 +377,7 @@ def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
         assert notif["deny_api_url"].endswith("/deny")
 
         # Customer confirms via POST confirm_api_url -> rechecks policy and captures payment
-        confirm_res = client.post(notif["confirm_api_url"])
+        confirm_res = client.post(notif["confirm_api_url"], json={"consent": True})
         assert confirm_res.status_code == 200
         cbody = confirm_res.json()
         assert cbody["confirmation"]["status"] == "confirmed"
@@ -387,6 +387,75 @@ def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
         # Second confirmation attempt is rejected with 409
         again = client.post(notif["confirm_api_url"])
         assert again.status_code == 409
+
+
+def test_chargeback_receipt_requires_consent_and_matches_exported_evidence(monkeypatch):
+    monkeypatch.setenv("CARTGUARD_MERCHANT_NAME", "Studio Gear")
+    monkeypatch.setenv("CARTGUARD_OPERATOR_TOKEN", "test-operator")
+    with TestClient(app, client=("203.0.113.10", 50000)) as client:
+        checkout = client.post("/api/checkout/test", json={
+            "item": "Studio Headphones", "quantity": 2, "max_quantity": 2,
+            "amount": 129.95, "buyer_cap": 150, "agent_detected": True,
+            "buyer_email": "buyer@example.com", "buyer_phone": "+15550101010",
+        }).json()
+        action_id = checkout["action_id"]
+        db = get_db()
+        notification = db.buyer_notifications.find_one({"action_id": action_id})
+        token = notification["sms_token"]
+        buyer = client.get(f"/api/confirmations/{token}").json()
+        assert notification["token"] not in str(buyer)
+        assert buyer["token"] == token
+        confirm = buyer["confirm_api_url"]
+        respond = f"/api/confirmations/{token}/respond"
+        assert client.post(confirm).status_code == 409
+        assert client.post(confirm, json={"consent": False}).status_code == 409
+        assert client.post(confirm, json={"consent": "true"}).status_code == 422
+        assert client.post(respond, json={"approved": True}).status_code == 409
+        assert client.post(respond, json={"approved": True, "consent": True, "channel": "email"}).status_code == 409
+        assert db.actions.find_one({"_id": action_id})["status"] == "pending"
+        assert db.invoices.find_one({"_id": checkout["order_id"]})["status"] == "open"
+        url = f"/api/chargeback-evidence/{action_id}"
+        auth = ("merchant", "test-operator")
+        assert client.get(url, auth=auth).status_code == 404
+
+        result = client.post(confirm, json={"consent": True}, headers={"User-Agent": "Consent Browser/1.0"})
+        assert result.status_code == 200
+        assert result.json()["action"]["status"] == "executed"
+        assert "chargeback_evidence" not in result.json()["action"]
+        assert client.post(confirm, json={"consent": True}).status_code == 409
+        assert client.get(url).status_code == 401
+        assert client.get(f"{url}/verify").status_code == 401
+        export = client.get(url, auth=auth)
+        assert export.status_code == 200
+        assert export.headers["content-disposition"].startswith("attachment;")
+        assert export.headers["cache-control"] == "no-store"
+        assert token not in export.text
+        assert notification["token"] not in export.text
+        packet = export.json()
+        assert packet["agent_detection"] == checkout["agent_detection"]
+        assert packet["final_policy_recheck"]["execution_authorized"] is True
+        assert packet["final_policy_recheck"]["decision"] == result.json()["action"]["decision"]
+        receipt = packet["receipt"]["payload"]
+        assert receipt["order_terms"] == {
+            "order_id": checkout["order_id"], "merchant": "Studio Gear", "item": "Studio Headphones",
+            "quantity": 2, "amount_cents": 12995, "currency": "USD",
+        }
+        assert receipt["consent_statement"] == buyer["consent_statement"]
+        assert "Studio Gear to charge $129.95 USD total for Studio Headphones (quantity: 2)" in receipt["consent_statement"]
+        assert receipt["confirmed_at"] == result.json()["confirmation"]["responded_at"]
+        assert receipt["identity_proof"]["channel"] == "sms"
+        assert receipt["identity_proof"]["ip_address"] == "203.0.113.10"
+        assert receipt["identity_proof"]["user_agent"] == "Consent Browser/1.0"
+        assert receipt["identity_proof"]["recipient_phone"] == "+15550101010"
+
+        context = client.get("/api/approvals/context").json()
+        assert action_id in context["chargeback_evidence_action_ids"]
+        assert "chargeback_evidence" not in context["actions"][action_id]
+        assert client.get(f"{url}/verify", auth=auth).json() == {"valid": True}
+        db.actions.update_one({"_id": action_id}, {
+            "$set": {"chargeback_evidence.receipt.payload.order_terms.amount_cents": 1},
+        })
+        assert client.get(f"{url}/verify", auth=auth).json() == {"valid": False}
 
 
 def test_agent_checkout_customer_deny_blocks_capture():
@@ -419,6 +488,7 @@ def test_agent_checkout_customer_deny_blocks_capture():
         # Order remains unpaid in the database
         order = get_db().invoices.find_one({"_id": body["order_id"]})
         assert order["status"] == "open"
+        assert "chargeback_evidence" not in get_db().actions.find_one({"_id": body["action_id"]})
 
 
 def test_agent_checkout_confirm_rechecks_policy_before_capture():
@@ -438,11 +508,29 @@ def test_agent_checkout_confirm_rechecks_policy_before_capture():
 
         # Mutate order to already paid before customer clicks confirm -> policy recheck must block
         get_db().invoices.update_one({"_id": body["order_id"]}, {"$set": {"status": "paid"}})
-        confirm_res = client.post(notif["confirm_api_url"])
+        confirm_res = client.post(notif["confirm_api_url"], json={"consent": True})
         assert confirm_res.status_code == 200
         cbody = confirm_res.json()
         assert cbody["action"]["status"] == "blocked"
         assert cbody["confirmation"]["status"] == "denied"
+        evidence = get_db().actions.find_one({"_id": body["action_id"]})["chargeback_evidence"]
+        assert evidence["final_policy_recheck"]["execution_authorized"] is False
+        assert evidence["final_policy_recheck"]["decision"]["rule_ids"] == ["invoice_not_open"]
+
+
+def test_confirmation_blocks_capture_if_order_terms_changed():
+    with TestClient(app) as client:
+        checkout = client.post("/api/checkout/test", json={
+            "item": "Camera", "amount": 225, "buyer_cap": 300,
+            "buyer_email": "buyer@example.com", "agent_detected": True,
+        }).json()
+        db = get_db()
+        token = db.buyer_notifications.find_one({"action_id": checkout["action_id"]})["token"]
+        db.invoices.update_one({"_id": checkout["order_id"]}, {"$set": {"amount_cents": 25000}})
+        response = client.post(f"/api/confirmations/{token}/confirm", json={"consent": True})
+        assert response.status_code == 200
+        assert response.json()["action"]["decision"]["rule_ids"] == ["consented_terms_changed"]
+        assert db.invoices.find_one({"_id": checkout["order_id"]})["status"] == "open"
 
 
 def test_legacy_notification_backfills_missing_quantity_from_action_and_invoice():

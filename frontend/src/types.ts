@@ -23,6 +23,8 @@ export type BuyerNotification = AgentDetection & {
 // Only the private, token-bound customer endpoint returns decision capabilities.
 export type BuyerConfirmation = BuyerNotification & {
   quantity: number;
+  merchant_name: string;
+  consent_statement: string;
   token: string;
   message: string;
   confirmation_url: string;
@@ -83,6 +85,7 @@ export type AuditEvent = {
   evidence: Evidence[];
   kind?: string;
   actionId?: string;
+  chargebackEvidenceAvailable?: boolean;
   policyRecheck?: "authorized" | "blocked";
 };
 export type Approval = {

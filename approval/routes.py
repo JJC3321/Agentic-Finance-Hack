@@ -70,6 +70,7 @@ def dashboard_context():
         "customers": {row["_id"]: {"name": row["name"]} for row in db.customers.find()},
         "invoices": {row["_id"]: {"amount_cents": row["amount_cents"]} for row in invoices},
         "actions": {row["_id"]: load(ActionRecord, row) for row in db.actions.find()},
+        "chargeback_evidence_action_ids": db.actions.distinct("_id", {"chargeback_evidence": {"$exists": True}}),
         "total_receivable_cents": sum(row["amount_cents"] for row in invoices),
         "invoice_count": len(invoices),
         "action_count": db.actions.count_documents({}),

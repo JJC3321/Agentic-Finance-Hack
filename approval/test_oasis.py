@@ -253,7 +253,7 @@ def test_merchant_cannot_substitute_for_customer_confirmation():
         assert get_db().actions.find_one({"_id": action_id})["status"] == "pending"
         assert get_db().invoices.find_one({"_id": checkout["order_id"]})["status"] == "open"
         token = get_db().buyer_notifications.find_one({"action_id": action_id})["token"]
-        response = client.post(f"/api/confirmations/{token}/confirm")
+        response = client.post(f"/api/confirmations/{token}/confirm", json={"consent": True})
         assert response.status_code == 200
         assert response.json()["action"]["status"] == "executed"
 
