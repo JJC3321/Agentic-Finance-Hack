@@ -383,7 +383,15 @@ export default function App() {
             : result.verdict === "block"
               ? "blocked"
               : "escalated",
-        summary: `${result.item} · ${money(result.amount_cents / 100)} · ${result.order_id}. ${result.status === "blocked" ? "Stopped before payment capture." : result.status === "pending" ? "Capture paused until a human confirms buyer intent." : result.executed ? "Policy passed. Synthetic payment captured." : "Policy evaluated; check the audit record for capture status."}`,
+        purchase: `${result.item} · ${money(result.amount_cents / 100)} · ${result.order_id}.`,
+        summary:
+          result.status === "blocked"
+            ? "Stopped before payment capture."
+            : result.status === "pending"
+              ? "Capture paused until a human confirms buyer intent."
+              : result.executed
+                ? "Policy passed. Synthetic payment captured."
+                : "Policy evaluated; check the audit record for capture status.",
         evidence: result.evidence.flatMap((entry) => [
           { label: entry.rule_id, value: entry.detail },
           ...(entry.observed
@@ -761,6 +769,7 @@ export default function App() {
           <CheckoutLab
             enabled={source === "live" && !busy}
             demo={source === "demo"}
+            events={data.events}
             onSubmit={simulateCheckout}
             onInspect={(actionId) => {
               const event = data.events.find(

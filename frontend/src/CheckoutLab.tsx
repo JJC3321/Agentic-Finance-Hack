@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -7,13 +7,15 @@ import {
   ShieldCheck,
   ShoppingBag,
 } from "lucide-react";
-import type { CheckoutRequest, Evidence, Verdict } from "./types";
+import type { AuditEvent, CheckoutRequest, Evidence, Verdict } from "./types";
 
 export type CheckoutOutcome = {
   actionId: string;
   verdict: Exclude<Verdict, "info">;
+  purchase: string;
   summary: string;
   evidence: Evidence[];
+  denied?: boolean;
 };
 
 const defaultCheckout: CheckoutRequest = {
@@ -59,12 +61,14 @@ const presets: { name: string; checkout: CheckoutRequest }[] = [
 export default function CheckoutLab({
   enabled,
   demo,
+  events,
   onSubmit,
   onInspect,
   onReview,
 }: {
   enabled: boolean;
   demo: boolean;
+  events: AuditEvent[];
   onSubmit: (checkout: CheckoutRequest) => Promise<CheckoutOutcome>;
   onInspect: (actionId: string) => void;
   onReview: (actionId: string) => void;
@@ -74,6 +78,28 @@ export default function CheckoutLab({
   const [outcome, setOutcome] = useState<CheckoutOutcome | null>(null);
   const [error, setError] = useState("");
   const verdict = outcome?.verdict;
+
+  useEffect(() => {
+    setOutcome((current) => {
+      if (current?.verdict !== "escalated") return current;
+      const final = events.find(
+        (event) =>
+          event.actionId === current.actionId &&
+          ["executed", "blocked", "rejected"].includes(event.status || ""),
+      );
+      if (!final) return current;
+      return {
+        ...current,
+        verdict: final.status === "executed" ? "allowed" : "blocked",
+        denied: final.status === "rejected",
+        summary:
+          final.status === "rejected"
+            ? "The human stopped this purchase. Payment was not captured."
+            : `${final.title}. ${final.description}`,
+        evidence: final.evidence,
+      };
+    });
+  }, [events]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -283,7 +309,11 @@ export default function CheckoutLab({
         aria-busy={busy}
       >
         <span className="eyebrow">
-          {outcome ? "LIVE POLICY RESULT" : "BEFORE THE CHARGE"}
+          {outcome?.denied
+            ? "HUMAN REVIEW RESULT"
+            : outcome
+              ? "LIVE POLICY RESULT"
+              : "BEFORE THE CHARGE"}
         </span>
         {outcome ? (
           <>
@@ -296,14 +326,18 @@ export default function CheckoutLab({
                 <ShieldCheck size={25} />
               )}
               <h3>
-                {verdict === "allowed"
-                  ? "Purchase allowed"
-                  : verdict === "escalated"
-                    ? "Held for buyer intent"
-                    : "Purchase blocked"}
+                {outcome.denied
+                  ? "Purchase stopped by human"
+                  : verdict === "allowed"
+                    ? "Purchase allowed"
+                    : verdict === "escalated"
+                      ? "Held for buyer intent"
+                      : "Purchase blocked"}
               </h3>
             </div>
-            <p>{outcome.summary}</p>
+            <p>
+              <strong>{outcome.purchase}</strong> {outcome.summary}
+            </p>
             <div className="checkout-result-evidence">
               {outcome.evidence.map((entry, index) => (
                 <div key={`${entry.label}-${index}`}>

@@ -184,6 +184,7 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
       actionId: event.action_id,
       policyRecheck,
       verdict,
+      status: event.status,
       title: policyRecheck
         ? `Policy recheck ${policyRecheck === "authorized" ? "passed" : "blocked execution"} · ${actionLabels[event.action_type] || sentence(event.action_type)}`
         : event.status === "rejected"

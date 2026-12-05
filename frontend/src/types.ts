@@ -33,6 +33,7 @@ export type AuditEvent = {
   description: string;
   actor: string;
   verdict: Verdict;
+  status?: string;
   amount?: number;
   invoice?: string;
   customer?: string;
