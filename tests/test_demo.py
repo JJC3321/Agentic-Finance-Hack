@@ -443,3 +443,40 @@ def test_agent_checkout_confirm_rechecks_policy_before_capture():
         cbody = confirm_res.json()
         assert cbody["action"]["status"] == "blocked"
         assert cbody["confirmation"]["status"] == "denied"
+
+
+def test_legacy_notification_backfills_missing_quantity_from_action_and_invoice():
+    from core.notifications import public_confirmation
+
+    with TestClient(app) as client:
+        res = client.post("/api/checkout/test", json={
+            "item": "Studio Monitor Pair",
+            "amount": 380,
+            "buyer_cap": 450,
+            "quantity": 2,
+            "max_quantity": 3,
+            "buyer_name": "Legacy Buyer",
+            "buyer_email": "legacy@example.com",
+            "agent_detected": True,
+        })
+        assert res.status_code == 200
+        action_id = res.json()["action_id"]
+        db = get_db()
+        # Simulate a legacy pre-#26 notification document lacking the quantity field
+        db.buyer_notifications.update_one({"action_id": action_id}, {"$unset": {"quantity": ""}})
+        raw = db.buyer_notifications.find_one({"action_id": action_id})
+        assert "quantity" not in raw
+        token = raw["token"]
+
+        # Private GET /api/confirmations/{token} must backfill quantity=2
+        priv = client.get(f"/api/confirmations/{token}")
+        assert priv.status_code == 200
+        assert priv.json()["quantity"] == 2
+
+        # Public GET /api/confirmations and public_confirmation(raw) must also show quantity=2
+        listed = client.get("/api/confirmations")
+        assert listed.status_code == 200
+        matched = [n for n in listed.json() if n["action_id"] == action_id]
+        assert len(matched) == 1
+        assert matched[0]["quantity"] == 2
+        assert public_confirmation(raw).quantity == 2
