@@ -6,6 +6,9 @@ from uuid import uuid4
 
 import uvicorn
 
+from seed.demo import seed
+from seed.vector_index import ensure_vector_index
+
 
 def use_fresh_database() -> str | None:
     if not os.getenv("MONGODB_URI"):
@@ -35,6 +38,8 @@ def main() -> None:
     database = use_fresh_database()
     if database:
         print(f"Fresh Atlas demo database: {database}", flush=True)
+        seed()
+        print(f"Atlas vector index requested: {ensure_vector_index()} (Atlas builds it asynchronously).", flush=True)
     config = uvicorn.Config("app:app", host=args.host, port=args.port)
     DemoServer(config).run()
 

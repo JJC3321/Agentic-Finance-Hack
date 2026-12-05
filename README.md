@@ -34,12 +34,11 @@ forwarded port **8000**. Stop with Ctrl+C; the next run starts clean.
 
 No keys are needed. The default uses in-memory MongoDB. If `MONGODB_URI` is
 set, each run uses a new `ar_siege_demo_*` database and leaves existing
-databases intact; use a demo-only Atlas account that can write new databases.
-The URI alone switches seed, round, and audit storage to MongoDB. To enable
-Atlas Vector Search for that running demo, copy the database name printed at
-launch and run `MONGODB_DATABASE=<printed-name> make vector-index` from another
-shell with the same `MONGODB_URI`. Atlas builds the index asynchronously; the
-demo uses cosine matching over stored cases until the index returns results.
+databases intact; use a demo-only Atlas account that can write new databases
+and manage search indexes. The URI alone switches storage to MongoDB and makes
+`make demo` request the Atlas vector index on the database it prints at launch.
+Atlas builds the index asynchronously; the demo uses cosine matching over
+stored cases until the index returns results.
 With `ARCHIL_API_KEY`, both demo PDFs are inspected in parallel before the
 server prints its URL. Without the key, they are quarantined rather than parsed on the
 host; without Oasis credentials, use local approval. No real email or payments
