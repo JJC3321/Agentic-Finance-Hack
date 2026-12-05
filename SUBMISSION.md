@@ -1,63 +1,67 @@
-# AR Siege
+# CartGuard
 
-**Collect what’s owed. Block what’s fake.**
+**Let AI agents buy. Stop the mistakes.**
 
 ## Overall pitch
 
-An accounts receivable agent has to read the same inbox an attacker can write
-to. A plausible bank-detail change can redirect money. A fake payment notice
-can close an invoice that was never paid. Even an invoice PDF can contain
-instructions an overeager agent might follow.
+AI shopping agents can save time, but a merchant cannot assume every checkout
+they send reflects what the buyer intended. A retry can buy the same item twice.
+A cart update can exceed a quantity limit or budget. A vendor's product
+specification can contain hidden instructions that try to steer the order.
 
-AR Siege puts a scripted collections agent and a synthetic attacker into the same
-live round. The agent can send a simulated reminder or reconcile a payment backed
-by a trusted ledger receipt, but it cannot bypass the deterministic policy gate.
-The gate allows, blocks, or escalates each proposed action and records the rule,
-observed evidence, and relevant past fraud case where applicable. A human reviews
-high-value requests before the gate rechecks them. The default round ends with
-**$3,100 collected, $55,721 in fraud blocked, and zero rule-breaking actions**. All
-money and messages are synthetic; the dashboard makes every decision inspectable.
+CartGuard puts a deterministic guardrail between an agent's checkout proposal
+and payment capture. It checks the buyer's spend and quantity limits, detects
+duplicate retries, rejects untrusted shipping redirects, and blocks orders with
+instruction-like content in notes or attachments. An otherwise-valid purchase
+above $500 waits for human confirmation. After approval the gate checks the
+purchase again before authorizing capture, and the dashboard shows why.
+
+In the synthetic judge round, CartGuard evaluates 11 proposals. After approval
+of one held purchase, the scoreboard shows **$2,058 in clean agent sales,
+six accidental orders stopped ($6,428 protected), and zero unintended captures**.
+No real payments are charged.
 
 ## Coder
 
-The checked-in devcontainer defines a repeatable Coder workspace with Python
-3.11, Node 22, and forwarded port 8000. `make demo` installs dependencies,
-builds the React dashboard, seeds a fresh demo, and serves the UI and API from a
-single port.
+We built and ran CartGuard in the `silver-stingray-24` workspace at
+[https://coder.c1.workshop.cdr.dev](https://coder.c1.workshop.cdr.dev). The
+repo's devcontainer provides Python 3.11 and Node 22, and the dashboard and API
+run on forwarded port 8000. `make demo` installs and builds the app and seeds a
+fresh checkout scenario.
 
 ## MongoDB
 
-The data model uses seven collections: `customers`, `invoices`, `messages`,
-`actions`, `audit_events`, `agent_state`, and `fraud_cases`. With Atlas and a
-ready vector index, `$vectorSearch` retrieves similar past cases as evidence; it
-does not set the policy verdict. Live Atlas credentials are pending. Set
-`MONGODB_URI` and run `make demo` to switch storage and request the vector index
-automatically in the fresh Atlas database. While Atlas builds the index, or
-when running in memory without credentials, the demo matches stored cases by
-cosine similarity.
+CartGuard stores customers, orders (in `invoices`), messages, proposals and
+decisions (in `actions`), `audit_events`, `agent_state`, and `fraud_cases` in
+MongoDB. `MONGODB_URI` switches storage to Atlas and `make demo` automatically
+requests the index on the new demo database. When the index is ready, Atlas
+`$vectorSearch` provides historical matches as evidence, never as authority
+for a verdict. Atlas was unreachable from the verification runner; the shown
+fallback uses in-memory storage and cosine similarity.
 
 ## Archil
 
-AR Siege sends the two untrusted demo PDFs to Archil sandboxes before the round.
-The policy gate records findings such as hidden instructions in the audit trail.
-The PDFs are not parsed on the host; if Archil is unconfigured or inspection
-cannot finish, they are quarantined rather than cleared.
+The demo sends its poisoned vendor spec PDF to an Archil sandbox before the
+round. Hidden instructions detected there become evidence on the blocked order.
+If Archil is unavailable, the order's PDF is quarantined rather than parsed on
+the host or trusted.
 
 ## Oasis
 
-The integration can send a paused action and its policy evidence to an Oasis
-teammate room. The teammate coordinates review but cannot authorize execution;
-the human makes the decision in the audited dashboard. Live Oasis workspace
-credentials are pending, and local human approval remains available.
+The configured Oasis integration sends a held checkout, its evidence, and a
+link to the exact review to a private teammate room. The teammate explains the
+request; only the human confirms buyer intent in CartGuard, and the policy gate
+rechecks before capture. Oasis credentials are pending, so the demo uses the
+audited local approval path.
 
 ## Run the demo
 
-Run `make demo` with Python 3.10+ and Node 20+ and open
-http://127.0.0.1:8000/ (or Coder’s forwarded port 8000). Click **Run agent round**,
-expand the blocked evidence, and approve the payment plan in **Approvals**.
-No keys are required for the fallback demo; set `ARCHIL_API_KEY` before launch to
-see live sandbox findings.
+Run `make demo` with Python 3.10+ and Node 20+, then open
+[http://127.0.0.1:8000/](http://127.0.0.1:8000/) or Coder's forwarded port 8000.
+Click **Run agent round**, inspect the blocked evidence, and confirm the
+MacBook Air purchase in **Approvals**. Set `ARCHIL_API_KEY` for live sandbox
+findings; keys are not required for the fallback demo.
 
 ## Team
 
-Jian Jin Chen (submission contact), AR Siege team.
+Jian Jin Chen (submission contact), CartGuard team.
