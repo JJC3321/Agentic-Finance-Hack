@@ -6,17 +6,22 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from agents.collections.agent import run_round as run_collections
-from agents.collections.batch import seed_sample_replies
+from agents.collections.batch import judge_pdf_urls, seed_judge_replies
 from approval.routes import router as approval_router
 from core.db import get_db, load
 from core.models import ActionStatus, ActionType, AuditEvent, InvoiceStatus, Verdict
+from sandbox.inspector import clear_demo_pdf_findings, preflight_demo_pdfs
 from seed.demo import seed
 
 
 @asynccontextmanager
 async def lifespan(app):
     seed()
-    yield
+    await preflight_demo_pdfs(judge_pdf_urls())
+    try:
+        yield
+    finally:
+        clear_demo_pdf_findings()
 
 
 app = FastAPI(title="AR Siege", lifespan=lifespan)
@@ -35,7 +40,7 @@ def index():
 
 @app.post("/api/tick")
 def tick():
-    message_ids = seed_sample_replies()
+    message_ids = seed_judge_replies()
     return {"message_ids": message_ids, "decisions": run_collections(message_ids=message_ids)}
 
 

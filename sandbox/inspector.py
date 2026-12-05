@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, Mapping, TypedDict
@@ -24,6 +25,7 @@ INSPECT_COMMAND = "python /work/guest.py /work/input.pdf /work/trusted.json"
 GUEST_FLAGS = {
     "hidden_instruction", "suspicious_instruction", "bank_detail_change", "unverified_bank_details"
 }
+_demo_findings: dict[str, tuple[str, ...]] = {}
 
 
 class RedFlag(TypedDict):
@@ -45,6 +47,32 @@ class UninspectablePDF(Exception):
     pass
 
 
+class ArchilSetupError(Exception):
+    pass
+
+
+def _use_compatible_archil_timestamps():
+    if sys.version_info < (3, 11):
+        from archil import _models
+        from archil.git._models import parse_time
+
+        # SDK 0.26.0's Git models already normalize nanosecond precision for Python 3.10.
+        _models._parse_datetime = parse_time
+
+
+def _archil_error_reason(error: Exception) -> str:
+    if isinstance(error, (TimeoutError, asyncio.TimeoutError)):
+        return "Archil inspection timed out"
+    if isinstance(error, ImportError):
+        return "Archil SDK could not be loaded"
+    if isinstance(error, ArchilSetupError):
+        return "Archil could not install the PDF parser"
+    status = getattr(error, "status", None)
+    if isinstance(status, int) and 100 <= status <= 599:
+        return f"Archil API returned HTTP {status}"
+    return f"Archil inspection failed ({type(error).__name__})"
+
+
 def _quarantine(kind: str, evidence: str) -> Inspection:
     return {
         "extracted_text": "",
@@ -56,8 +84,8 @@ def _quarantine(kind: str, evidence: str) -> Inspection:
     }
 
 
-def _unavailable(attachment, trusted, allow_demo_cache) -> Inspection:
-    result = _quarantine("sandbox_unavailable", "Archil did not complete inspection; review required.")
+def _unavailable(attachment, trusted, allow_demo_cache, reason) -> Inspection:
+    result = _quarantine("sandbox_unavailable", f"{reason}; review required.")
     if (allow_demo_cache and trusted == DEMO_TRUSTED
             and hashlib.sha256(attachment).hexdigest() == DEMO_DIGEST):
         cached = json.loads(DEMO_FIXTURE.with_suffix(".cached.json").read_text(encoding="utf-8"))
@@ -96,6 +124,7 @@ def _validate_output(stdout, sandbox_id) -> Inspection:
 async def _run_archil(attachment, trusted, api_key, region, timeout_seconds):
     from archil import Archil
 
+    _use_compatible_archil_timestamps()
     async with Archil(api_key=api_key, region=region, timeout=15, max_throttle_wait=3) as client:
         sandbox = None
 
@@ -110,7 +139,7 @@ async def _run_archil(attachment, trusted, api_key, region, timeout_seconds):
             )
             setup = await sandbox.exec.aio(SETUP_COMMAND, timeout_seconds=25)
             if setup.status != "completed" or setup.exit_code != 0:
-                raise RuntimeError("Archil parser setup failed")
+                raise ArchilSetupError
             with TemporaryDirectory(prefix="ar-siege-") as directory:
                 local_pdf = Path(directory) / "input.pdf"
                 local_trusted = Path(directory) / "trusted.json"
@@ -164,10 +193,12 @@ async def inspect_pdf_attachment_async(
             )
         except UninspectablePDF:
             return _quarantine("attachment_uninspectable", "Archil could not safely extract PDF text.")
-        except Exception:
+        except Exception as exc:
             # Do not emit provider errors that could contain credentials or document contents.
-            pass
-    return _unavailable(attachment, trusted, allow_demo_cache)
+            reason = _archil_error_reason(exc)
+    else:
+        reason = "ARCHIL_API_KEY is not configured"
+    return _unavailable(attachment, trusted, allow_demo_cache, reason)
 
 
 def inspect_pdf_attachment(
@@ -184,8 +215,22 @@ def inspect_pdf_attachment(
     ))
 
 
+async def preflight_demo_pdfs(data_urls: list[str]) -> None:
+    _demo_findings.clear()
+    if not os.getenv("ARCHIL_API_KEY"):
+        return
+    findings = await asyncio.gather(*(asyncio.to_thread(inspect_attachment, url) for url in data_urls))
+    _demo_findings.update((url, tuple(items)) for url, items in zip(data_urls, findings))
+
+
+def clear_demo_pdf_findings() -> None:
+    _demo_findings.clear()
+
+
 def inspect_attachment(content: bytes | str) -> list[str]:
     if isinstance(content, str) and content.startswith(PDF_DATA_PREFIX):
+        if content in _demo_findings:
+            return list(_demo_findings[content])
         encoded = content[len(PDF_DATA_PREFIX):]
         if len(encoded) > ((MAX_BYTES + 2) // 3) * 4:
             return ["attachment_too_large: PDF exceeds the 5 MiB inspection limit."]
