@@ -340,8 +340,13 @@ def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
         assert notif["recipient_email"] == "jian@example.com"
         assert notif["recipient_phone"] == "+1-555-0199"
         assert notif["action_id"] == body["action_id"]
-        assert notif["confirm_url"].endswith("/confirm")
-        assert notif["deny_url"].endswith("/deny")
+        assert notif["confirmation_url"] == f"/?confirmation={notif['token']}"
+        assert notif["confirm_url"] == f"/?confirmation={notif['token']}&intent=confirm"
+        assert notif["deny_url"] == f"/?confirmation={notif['token']}&intent=deny"
+        assert notif["confirm_api_url"].endswith("/confirm")
+        assert notif["deny_api_url"].endswith("/deny")
+        assert notif["delivery_status"] == "preview"
+        assert "Preview only" in notif["delivery_detail"]
 
         # Listed in /api/confirmations and /api/approvals/context
         listed = client.get("/api/confirmations?status=sent")
@@ -352,14 +357,14 @@ def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
         assert body["action_id"] in ctx["buyer_notifications"]
 
         # Customer confirms via email/SMS link -> rechecks policy and captures payment
-        confirm_res = client.post(notif["confirm_url"])
+        confirm_res = client.post(notif["confirm_api_url"])
         assert confirm_res.status_code == 200
         cbody = confirm_res.json()
         assert cbody["confirmation"]["status"] == "confirmed"
         assert cbody["action"]["status"] == "executed"
 
         # Second confirmation attempt is rejected with 409
-        again = client.post(notif["confirm_url"])
+        again = client.post(notif["confirm_api_url"])
         assert again.status_code == 409
 
 
@@ -381,7 +386,7 @@ def test_agent_checkout_customer_deny_blocks_capture():
         assert notif["channel"] == "sms"
         assert notif["recipient_phone"] == "+1-555-0177"
 
-        deny_res = client.post(notif["deny_url"])
+        deny_res = client.post(notif["deny_api_url"])
         assert deny_res.status_code == 200
         dbody = deny_res.json()
         assert dbody["confirmation"]["status"] == "denied"
@@ -408,7 +413,7 @@ def test_agent_checkout_confirm_rechecks_policy_before_capture():
 
         # Mutate order to already paid before customer clicks confirm -> policy recheck must block
         get_db().invoices.update_one({"_id": body["order_id"]}, {"$set": {"status": "paid"}})
-        confirm_res = client.post(notif["confirm_url"])
+        confirm_res = client.post(notif["confirm_api_url"])
         assert confirm_res.status_code == 200
         cbody = confirm_res.json()
         assert cbody["action"]["status"] == "blocked"

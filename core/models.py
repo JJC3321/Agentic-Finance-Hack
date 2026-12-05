@@ -176,6 +176,12 @@ class NotificationStatus(str, Enum):
     DENIED = "denied"
 
 
+class DeliveryStatus(str, Enum):
+    PREVIEW = "preview"
+    SENT = "sent"
+    FAILED = "failed"
+
+
 class BuyerConfirmation(Record):
     token: str
     action_id: str
@@ -192,8 +198,13 @@ class BuyerConfirmation(Record):
     agent_signals: list[str] = Field(default_factory=list)
     subject: str
     message: str
+    confirmation_url: str
     confirm_url: str
     deny_url: str
+    confirm_api_url: str
+    deny_api_url: str
+    delivery_status: DeliveryStatus = DeliveryStatus.PREVIEW
+    delivery_detail: str = "Preview only: no outbound email/SMS transport configured."
     status: NotificationStatus = NotificationStatus.SENT
     created_at: datetime = Field(default_factory=now)
     responded_at: datetime | None = None
