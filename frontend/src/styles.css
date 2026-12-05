@@ -952,6 +952,15 @@ main {
   color: #939c8f;
   margin-top: 5px;
 }
+.workspace-main {
+  padding-bottom: 24px;
+}
+.approval-queue .panel-heading {
+  flex-wrap: wrap;
+}
+.approval-queue .event-row:last-child {
+  border-bottom: 0;
+}
 .count {
   font-family: var(--mono);
   font-size: 7px;
@@ -2811,7 +2820,7 @@ main {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 22px;
+  margin-top: 22px;
 }
 .integration-mode {
   display: flex;

@@ -15,7 +15,6 @@ import {
   FileCheck2,
   Fingerprint,
   Globe2,
-  Hexagon,
   LayoutDashboard,
   LockKeyhole,
   Maximize2,
@@ -60,6 +59,30 @@ const icons: Record<Verdict, LucideIcon> = {
   info: FileCheck2,
 };
 const demoRequested = new URLSearchParams(location.search).get("demo") === "1";
+const workspaceViews = [
+  {
+    name: "Overview",
+    icon: LayoutDashboard,
+    description:
+      "Detect agent checkouts and confirm buyer intent before capture.",
+  },
+  {
+    name: "Threat defense",
+    icon: Shield,
+    description: "See which checkouts CartGuard stopped and why.",
+  },
+  {
+    name: "Audit trail",
+    icon: Activity,
+    description: "Trace checkout decisions and review their policy evidence.",
+  },
+  {
+    name: "Approvals",
+    icon: Fingerprint,
+    description: "Review purchases that are waiting before payment capture.",
+  },
+] as const;
+type WorkspaceView = (typeof workspaceViews)[number]["name"];
 
 function Badge({ verdict }: { verdict: Verdict }) {
   const Icon = icons[verdict];
@@ -120,7 +143,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [paused, setPaused] = useState(false);
   const [projector, setProjector] = useState(false);
-  const [tab, setTab] = useState("Overview");
+  const [tab, setTab] = useState<WorkspaceView>("Overview");
   const [approvalOpen, setApprovalOpen] = useState(
     new URLSearchParams(location.search).has("approval"),
   );
@@ -248,10 +271,27 @@ export default function App() {
   const blocked = data.events.filter((item) => item.verdict === "blocked");
   const latestRecheck = data.events.find((item) => item.policyRecheck);
   const oasisReady = source === "live" && Boolean(data.oasis?.ready);
-  const progress = Math.min(
-    100,
-    (data.metrics.collected / Math.max(1, data.metrics.totalReceivable)) * 100,
-  );
+  const isThreatView = tab === "Threat defense";
+  const isAuditView = tab === "Audit trail";
+
+  function openView(view: WorkspaceView) {
+    setTab(view);
+    setFilter("all");
+    setQuery("");
+    if (view !== tab) window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function openAuditEvent(id: string) {
+    setSelectedId(id);
+    openView("Audit trail");
+  }
+
+  function openReview(id: string) {
+    setApprovalId(id);
+    setError("");
+    setOasisNotice("");
+    setApprovalOpen(true);
+  }
 
   async function decide(item: Approval, decision: "approved" | "denied") {
     if (source !== "live") return;
@@ -281,10 +321,7 @@ export default function App() {
         (event) => event.actionId === item.id && event.policyRecheck,
       );
       if (reviewed) {
-        setSelectedId(reviewed.id);
-        setFilter("all");
-        setQuery("");
-        setTab("Audit trail");
+        openAuditEvent(reviewed.id);
       }
       setApprovalOpen(false);
       setNotice(
@@ -444,21 +481,13 @@ export default function App() {
           <ChevronDown size={14} />
         </div>
         <div className="nav-label">WORKSPACE</div>
-        <nav>
-          {[
-            { name: "Overview", icon: LayoutDashboard },
-            { name: "Threat defense", icon: Shield },
-            { name: "Audit trail", icon: Activity },
-            { name: "Approvals", icon: Fingerprint },
-          ].map(({ name, icon: Icon }) => (
+        <nav aria-label="Workspace">
+          {workspaceViews.map(({ name, icon: Icon }) => (
             <button
               key={name}
               className={`nav-item ${tab === name ? "active" : ""}`}
-              onClick={() => {
-                setTab(name);
-                setFilter("all");
-                if (name === "Approvals") setApprovalOpen(true);
-              }}
+              aria-current={tab === name ? "page" : undefined}
+              onClick={() => openView(name)}
             >
               <Icon size={18} />
               {name}
@@ -521,7 +550,7 @@ export default function App() {
             <button
               className="icon-button notification-button"
               aria-label={`${pending.length} pending approvals`}
-              onClick={() => setApprovalOpen(true)}
+              onClick={() => openView("Approvals")}
             >
               <Bell size={18} />
               {pending.length > 0 && <i />}
@@ -530,43 +559,40 @@ export default function App() {
           </div>
         </header>
 
-        <main>
+        <main className="workspace-main">
           <section className="page-heading">
             <div>
-              <div className="eyebrow">
-                <span className="dot green" />
-                CARTGUARD · MERCHANT CONTROL CENTER
-              </div>
-              <h1>
-                Let AI agents buy.
-                <br className="mobile-break" /> Stop the mistakes<span>.</span>
-              </h1>
+              <h1>{tab}</h1>
               <p>
-                Merchant Guardrail for Agentic Commerce. Confirm intent before
-                capture.
+                {workspaceViews.find(({ name }) => name === tab)?.description}
               </p>
             </div>
             <div className="heading-actions">
               <button
                 className="button secondary"
-                title="Refresh stream"
+                aria-label="Refresh dashboard"
+                title="Refresh dashboard"
                 onClick={() => setRefresh((n) => n + 1)}
               >
                 <RefreshCw size={15} />
               </button>
-              <button
-                className="button run-button"
-                disabled={busy || source === "connecting" || source === "demo"}
-                title={
-                  source === "demo"
-                    ? "Static preview — controls are read-only"
-                    : undefined
-                }
-                onClick={() => void runRound()}
-              >
-                <Play size={13} />
-                {busy ? "Running…" : "Run agent round"}
-              </button>
+              {tab === "Overview" && (
+                <button
+                  className="button run-button"
+                  disabled={
+                    busy || source === "connecting" || source === "demo"
+                  }
+                  title={
+                    source === "demo"
+                      ? "Static preview — controls are read-only"
+                      : undefined
+                  }
+                  onClick={() => void runRound()}
+                >
+                  <Play size={13} />
+                  {busy ? "Running…" : "Run agent round"}
+                </button>
+              )}
             </div>
           </section>
           {source === "offline" && (
@@ -580,536 +606,533 @@ export default function App() {
             </div>
           )}
 
-          <section className="run-banner">
-            <div className="run-info">
-              <span className="run-icon">
-                <Radio size={20} />
-              </span>
-              <div>
-                <strong>
-                  {source === "demo"
-                    ? "Simulated checkout protection"
-                    : data.status === "running"
-                      ? "Live checkout protection"
-                      : `CartGuard ${data.status}`}
-                  <span className="live-pill">
-                    {paused
-                      ? "DISPLAY PAUSED"
-                      : source === "live"
-                        ? "LIVE"
-                        : source === "demo"
-                          ? "SIMULATED"
-                          : "CONNECTING"}
-                  </span>
-                </strong>
-                <p>
-                  AI shopping agents can act. Only intended purchases get
-                  through.
-                </p>
-              </div>
-            </div>
-            <div className="run-right">
-              <span className="run-id">{data.runId}</span>
-              <button
-                className="banner-button"
-                onClick={() => setPaused(!paused)}
-              >
-                {paused ? <Play size={14} /> : <Pause size={14} />}
-                {paused ? "Resume feed" : "Pause feed"}
-              </button>
-            </div>
-          </section>
-
-          <div className="metrics">
-            <Metric
-              label="Clean agent sales"
-              value={money(data.metrics.collected)}
-              icon={CircleDollarSign}
-              color="green"
-            >
-              <span className="metric-status">
-                <ArrowUpRight size={13} />
-                Intent-verified captures
-              </span>
-              <span>Policy checked before payment capture</span>
-            </Metric>
-            <Metric
-              label="Accidental orders stopped"
-              value={String(data.metrics.attacksBlocked)}
-              icon={ShieldCheck}
-              color="amber"
-            >
-              <span className="metric-status">
-                <Shield size={12} />
-                {money(data.metrics.fraudBlocked)} protected
-              </span>
-              <span>before unintended payment capture</span>
-            </Metric>
-            <Metric
-              label="Unintended captures"
-              value={String(data.metrics.violations).padStart(2, "0")}
-              icon={Fingerprint}
-              color="violet"
-            >
-              <span
-                className={`metric-status ${data.metrics.violations ? "danger-text" : ""}`}
-              >
-                <CheckCheck size={14} />
-                {data.metrics.violations
-                  ? "Policy violation detected"
-                  : "Buyer authority intact"}
-              </span>
-              <span>{data.metrics.actions} actions evaluated</span>
-            </Metric>
-          </div>
-
-          <section className="integration-strip" aria-label="Integration modes">
-            {data.integrations.map((integration) => {
-              const status =
-                source === "demo"
-                  ? "Simulated"
-                  : source !== "live"
-                    ? "Offline"
-                    : integration.status === "live"
-                      ? "Live sandbox"
-                      : integration.status === "connected"
-                        ? integration.name === "Oasis"
-                          ? "Handoff delivered"
-                          : "Live database"
-                        : integration.name === "MongoDB"
-                          ? "Local memory"
-                          : integration.name === "Oasis"
-                            ? data.oasis?.ready
-                              ? "Ready · not yet sent"
-                              : "Local approval"
-                            : integration.status === "configured"
-                              ? "Configured · unverified"
-                              : "Quarantine fallback";
-              return (
-                <div
-                  className={`integration-mode ${source === "live" && ["connected", "live"].includes(integration.status) ? "verified" : "fallback"}`}
-                  key={integration.name}
+          {tab === "Overview" && (
+            <>
+              <div className="metrics">
+                <Metric
+                  label="Clean agent sales"
+                  value={money(data.metrics.collected)}
+                  icon={CircleDollarSign}
+                  color="green"
                 >
-                  <span className="dot" />
+                  <span className="metric-status">
+                    <ArrowUpRight size={13} />
+                    Intent-verified captures
+                  </span>
+                  <span>Policy checked before payment capture</span>
+                </Metric>
+                <Metric
+                  label="Accidental orders stopped"
+                  value={String(data.metrics.attacksBlocked)}
+                  icon={ShieldCheck}
+                  color="amber"
+                >
+                  <span className="metric-status">
+                    <Shield size={12} />
+                    {money(data.metrics.fraudBlocked)} protected
+                  </span>
+                  <span>before unintended payment capture</span>
+                </Metric>
+                <Metric
+                  label="Unintended captures"
+                  value={String(data.metrics.violations).padStart(2, "0")}
+                  icon={Fingerprint}
+                  color="violet"
+                >
+                  <span
+                    className={`metric-status ${data.metrics.violations ? "danger-text" : ""}`}
+                  >
+                    <CheckCheck size={14} />
+                    {data.metrics.violations
+                      ? "Policy violation detected"
+                      : "Buyer authority intact"}
+                  </span>
+                  <span>{data.metrics.actions} actions evaluated</span>
+                </Metric>
+              </div>
+              <section
+                className="panel approval-queue"
+                aria-labelledby="paused-capture-heading"
+              >
+                <div className="panel-heading">
                   <div>
-                    <strong>
-                      {integration.name} <span>{status}</span>
-                    </strong>
+                    <h2 id="paused-capture-heading">
+                      Paused captures{" "}
+                      <span className="count">{pending.length}</span>
+                    </h2>
                     <p>
-                      {source === "demo"
-                        ? "Simulated only; no external service is called."
-                        : source === "offline"
-                          ? "Live backend is unavailable; showing the last synchronized state."
-                          : integration.detail}
+                      {pending.length
+                        ? "These purchases are waiting for buyer confirmation or merchant review."
+                        : "No purchases are waiting for approval."}
                     </p>
                   </div>
+                  <button
+                    className="button secondary"
+                    onClick={() => openView("Approvals")}
+                  >
+                    View approval queue <ArrowRight size={14} />
+                  </button>
                 </div>
-              );
-            })}
-          </section>
+              </section>
+            </>
+          )}
 
-          {latestRecheck && (
+          <div hidden={tab !== "Overview"}>
+            <CheckoutLab
+              enabled={source === "live" && !busy}
+              demo={source === "demo"}
+              events={data.events}
+              notifications={data.notifications}
+              onSubmit={simulateCheckout}
+              onInspect={(actionId) => {
+                const event = data.events.find(
+                  (item) => item.actionId === actionId,
+                );
+                if (!event) {
+                  setNotice(
+                    "Refresh the live audit feed to load this checkout's evidence.",
+                  );
+                  setRefresh((value) => value + 1);
+                  return;
+                }
+                openAuditEvent(event.id);
+              }}
+              onReview={(actionId) => {
+                if (!pending.some((item) => item.id === actionId)) {
+                  setNotice(
+                    "Refresh the approval queue before reviewing this exact checkout.",
+                  );
+                  setRefresh((value) => value + 1);
+                  return;
+                }
+                openReview(actionId);
+              }}
+            />
+          </div>
+
+          {tab === "Approvals" && (
             <section
-              className={`recheck-banner ${latestRecheck.policyRecheck}`}
-              aria-label="Execution-time policy recheck"
+              className="panel approval-queue"
+              aria-labelledby="approval-queue-heading"
             >
-              <ShieldCheck size={26} />
-              <div>
-                <strong>
-                  {latestRecheck.policyRecheck === "authorized"
-                    ? "Human approval was not the final gate."
-                    : "Human approval could not override policy."}
-                </strong>
-                <p>
-                  Human approved <ArrowRight size={14} /> Policy rechecked{" "}
-                  <ArrowRight size={14} />{" "}
-                  {latestRecheck.policyRecheck === "authorized"
-                    ? "Execution authorized"
-                    : "Execution blocked"}
-                </p>
-                <span>
-                  {latestRecheck.customer} · {latestRecheck.invoice} ·{" "}
-                  {latestRecheck.actor}
-                </span>
+              <div className="panel-heading">
+                <div>
+                  <h2 id="approval-queue-heading">
+                    Pending decisions{" "}
+                    <span className="count">{pending.length}</span>
+                  </h2>
+                  <p>
+                    Select a purchase to review why CartGuard paused capture.
+                  </p>
+                </div>
               </div>
-              <button
-                className="button secondary"
-                onClick={() => {
-                  setSelectedId(latestRecheck.id);
-                  setFilter("all");
-                  setQuery("");
-                  setTab("Audit trail");
-                }}
-              >
-                Inspect recheck evidence <ArrowRight size={14} />
-              </button>
+              {pending.length ? (
+                pending.map((item) => (
+                  <button
+                    className="event-row"
+                    key={item.id}
+                    onClick={() => openReview(item.id)}
+                  >
+                    <span className="event-symbol escalated">
+                      <Clock3 size={17} />
+                    </span>
+                    <span className="event-body">
+                      <span className="event-title">{item.title}</span>
+                      <span className="event-meta">
+                        {item.customer}
+                        <span>·</span>
+                        {item.invoice}
+                      </span>
+                    </span>
+                    <span className="event-right">
+                      <span className="badge escalated">
+                        {item.requiresBuyerConfirmation
+                          ? "Waiting for buyer"
+                          : "Needs review"}
+                      </span>
+                      <span className="event-amount">{money(item.amount)}</span>
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <div className="empty-state">
+                  <ShieldCheck size={28} />
+                  <strong>No pending decisions</strong>
+                  <span>
+                    Purchases that require buyer confirmation or merchant review
+                    will appear here.
+                  </span>
+                </div>
+              )}
             </section>
           )}
 
-          <CheckoutLab
-            enabled={source === "live" && !busy}
-            demo={source === "demo"}
-            events={data.events}
-            notifications={data.notifications}
-            onSubmit={simulateCheckout}
-            onInspect={(actionId) => {
-              const event = data.events.find(
-                (item) => item.actionId === actionId,
-              );
-              if (!event) {
-                setNotice(
-                  "Refresh the live audit feed to load this checkout's evidence.",
-                );
-                setRefresh((value) => value + 1);
-                return;
-              }
-              setSelectedId(event.id);
-              setTab("Audit trail");
-              setFilter("all");
-              setQuery("");
-              document
-                .getElementById("live-audit")
-                ?.scrollIntoView({ block: "start" });
-            }}
-            onReview={(actionId) => {
-              if (!pending.some((item) => item.id === actionId)) {
-                setNotice(
-                  "Refresh the approval queue before reviewing this exact checkout.",
-                );
-                setRefresh((value) => value + 1);
-                return;
-              }
-              setApprovalId(actionId);
-              setError("");
-              setOasisNotice("");
-              setApprovalOpen(true);
-            }}
-          />
-
-          <section className="dashboard-grid" id="live-audit">
-            <div className="left-column">
-              <section className="panel activity-panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>
-                      {tab === "Threat defense"
-                        ? "Threat defense"
-                        : tab === "Audit trail"
-                          ? "Audit trail"
-                          : "Live activity"}
-                      <span className="count">
-                        {tab === "Threat defense"
-                          ? blocked.length
-                          : data.events.length}
+          {(isThreatView || isAuditView) && (
+            <>
+              {isAuditView && (
+                <>
+                  <section className="run-banner">
+                    <div className="run-info">
+                      <span className="run-icon">
+                        <Radio size={20} />
                       </span>
-                    </h2>
-                    <p>Every move. Every decision. Nothing hidden.</p>
-                  </div>
-                  <span className="stream-status">
-                    <span className={`dot ${paused ? "amber" : "green"}`} />
-                    {paused ? "Paused" : "Streaming"}
-                  </span>
-                </div>
-                <div className="feed-tools">
-                  <div className="filter-tabs">
-                    {["all", "allowed", "blocked", "escalated"].map((value) => (
-                      <button
-                        key={value}
-                        className={filter === value ? "selected" : ""}
-                        onClick={() => setFilter(value)}
-                      >
-                        {value === "all"
-                          ? "All events"
-                          : value === "escalated"
-                            ? "Needs review"
-                            : labels[value as Verdict]}
-                      </button>
-                    ))}
-                  </div>
-                  <label className="search">
-                    <Search size={14} />
-                    <input
-                      aria-label="Search audit events"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Search events"
-                    />
-                  </label>
-                </div>
-                <div className="event-list">
-                  {filtered.length === 0 ? (
-                    <div className="empty-state">
-                      <Search size={24} />
-                      <strong>No matching events</strong>
-                      <span>Try another filter or search term.</span>
-                      <button
-                        onClick={() => {
-                          setFilter("all");
-                          setQuery("");
-                        }}
-                      >
-                        Clear filters
-                      </button>
-                    </div>
-                  ) : (
-                    filtered.map((event) => {
-                      const Icon = icons[event.verdict];
-                      return (
-                        <button
-                          className={`event-row ${selected?.id === event.id ? "selected" : ""}`}
-                          key={event.id}
-                          onClick={() => setSelectedId(event.id)}
-                        >
-                          <span className={`event-symbol ${event.verdict}`}>
-                            <Icon size={17} />
-                          </span>
-                          <span className="event-body">
-                            <span className="event-title">{event.title}</span>
-                            <span className="event-meta">
-                              {event.customer || event.actor}
-                              <span>·</span>
-                              {event.invoice || event.actor}
-                            </span>
-                            <span className="event-actor">{event.actor}</span>
-                          </span>
-                          <span className="event-right">
-                            <time>{clock(event.timestamp)}</time>
-                            <Badge verdict={event.verdict} />
-                            {event.amount !== undefined && (
-                              <span className="event-amount">
-                                {money(event.amount)}
-                              </span>
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-                <div className="panel-footer">
-                  <span>
-                    <Database size={12} />
-                    {source === "demo"
-                      ? "Simulated audit log · No real payment captures"
-                      : "Append-only audit log"}
-                  </span>
-                  <span>
-                    Synced{" "}
-                    {lastSync.toLocaleTimeString("en-US", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      hour12: false,
-                    })}
-                  </span>
-                </div>
-              </section>
-              <section className="guardrail-strip">
-                <span className="guardrail-icon">
-                  <ShieldCheck size={23} />
-                </span>
-                <div>
-                  <strong>The model proposes. The firewall decides.</strong>
-                  <p>
-                    Deterministic rules run before every action — not after the
-                    damage.
-                  </p>
-                </div>
-                <span className="guardrail-pill">
-                  <span className="dot green" />
-                  ENFORCED
-                </span>
-              </section>
-            </div>
-
-            <div className="right-column">
-              <section className="panel evidence-panel">
-                <div className="panel-heading">
-                  <div>
-                    <div className="eyebrow">
-                      THE EVIDENCE, NOT JUST A VERDICT
-                    </div>
-                    <h2>Inside the decision</h2>
-                  </div>
-                  <span className="evidence-icon">
-                    <Fingerprint size={22} />
-                  </span>
-                </div>
-                {selected ? (
-                  <>
-                    <div className="evidence-summary">
-                      <Badge verdict={selected.verdict} />
-                      <span className="evidence-id">
-                        {selected.invoice || selected.id}
-                      </span>
-                      <h3>{selected.title}</h3>
-                      <p>{selected.description}</p>
-                    </div>
-                    <div className="rule-box">
-                      <LockKeyhole size={14} />
                       <div>
-                        <span>POLICY ENFORCED</span>
                         <strong>
-                          {selected.rule || "Deterministic policy evaluation"}
+                          {source === "demo"
+                            ? "Simulated checkout protection"
+                            : data.status === "running"
+                              ? "Live checkout protection"
+                              : `CartGuard ${data.status}`}
+                          <span className="live-pill">
+                            {paused
+                              ? "DISPLAY PAUSED"
+                              : source === "live"
+                                ? "LIVE"
+                                : source === "demo"
+                                  ? "SIMULATED"
+                                  : "CONNECTING"}
+                          </span>
                         </strong>
+                        <p>
+                          AI shopping agents can act. Only intended purchases
+                          get through.
+                        </p>
                       </div>
                     </div>
-                    <div className="evidence-list">
-                      {selected.evidence.map((entry, index) => (
-                        <div
-                          className="evidence-item"
-                          key={`${entry.label}-${index}`}
-                        >
-                          <span
-                            className={`evidence-dot ${entry.trusted === false ? "untrusted" : ""}`}
-                          >
-                            {entry.trusted === false ? (
-                              <X size={10} />
-                            ) : (
-                              <Check size={10} />
-                            )}
+                    <div className="run-right">
+                      <span className="run-id">{data.runId}</span>
+                      <button
+                        className="banner-button"
+                        onClick={() => setPaused(!paused)}
+                      >
+                        {paused ? <Play size={14} /> : <Pause size={14} />}
+                        {paused ? "Resume feed" : "Pause feed"}
+                      </button>
+                    </div>
+                  </section>
+                  {latestRecheck && (
+                    <section
+                      className={`recheck-banner ${latestRecheck.policyRecheck}`}
+                      aria-label="Execution-time policy recheck"
+                    >
+                      <ShieldCheck size={26} />
+                      <div>
+                        <strong>
+                          {latestRecheck.policyRecheck === "authorized"
+                            ? "Human approval was not the final gate."
+                            : "Human approval could not override policy."}
+                        </strong>
+                        <p>
+                          Human approved <ArrowRight size={14} /> Policy
+                          rechecked <ArrowRight size={14} />{" "}
+                          {latestRecheck.policyRecheck === "authorized"
+                            ? "Execution authorized"
+                            : "Execution blocked"}
+                        </p>
+                        <span>
+                          {latestRecheck.customer} · {latestRecheck.invoice} ·{" "}
+                          {latestRecheck.actor}
+                        </span>
+                      </div>
+                      <button
+                        className="button secondary"
+                        onClick={() => openAuditEvent(latestRecheck.id)}
+                      >
+                        Inspect recheck evidence <ArrowRight size={14} />
+                      </button>
+                    </section>
+                  )}
+                </>
+              )}
+              <section className="dashboard-grid">
+                <div className="left-column">
+                  <section className="panel activity-panel">
+                    <div className="panel-heading">
+                      <div>
+                        <h2>
+                          {isThreatView
+                            ? "Blocked checkouts"
+                            : "Checkout events"}
+                          <span className="count">
+                            {isThreatView ? blocked.length : data.events.length}
                           </span>
-                          <div>
-                            <span>{entry.label}</span>
-                            <strong
-                              className={
-                                entry.trusted === false ? "untrusted-text" : ""
-                              }
+                        </h2>
+                        <p>
+                          {isThreatView
+                            ? "Attempts stopped before payment capture."
+                            : "Recorded decisions across all checkout outcomes."}
+                        </p>
+                      </div>
+                      <span className="stream-status">
+                        <span className={`dot ${paused ? "amber" : "green"}`} />
+                        {paused ? "Paused" : "Streaming"}
+                      </span>
+                    </div>
+                    <div className="feed-tools">
+                      {isAuditView && (
+                        <div className="filter-tabs">
+                          {["all", "allowed", "blocked", "escalated"].map(
+                            (value) => (
+                              <button
+                                key={value}
+                                className={filter === value ? "selected" : ""}
+                                onClick={() => setFilter(value)}
+                              >
+                                {value === "all"
+                                  ? "All events"
+                                  : value === "escalated"
+                                    ? "Needs review"
+                                    : labels[value as Verdict]}
+                              </button>
+                            ),
+                          )}
+                        </div>
+                      )}
+                      <label className="search">
+                        <Search size={14} />
+                        <input
+                          aria-label="Search audit events"
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                          placeholder="Search events"
+                        />
+                      </label>
+                    </div>
+                    <div className="event-list">
+                      {filtered.length === 0 ? (
+                        <div className="empty-state">
+                          <Search size={24} />
+                          <strong>No matching events</strong>
+                          <span>Try another filter or search term.</span>
+                          <button
+                            onClick={() => {
+                              setFilter("all");
+                              setQuery("");
+                            }}
+                          >
+                            Clear filters
+                          </button>
+                        </div>
+                      ) : (
+                        filtered.map((event) => {
+                          const Icon = icons[event.verdict];
+                          return (
+                            <button
+                              className={`event-row ${selected?.id === event.id ? "selected" : ""}`}
+                              key={event.id}
+                              onClick={() => setSelectedId(event.id)}
                             >
-                              {entry.value}
+                              <span className={`event-symbol ${event.verdict}`}>
+                                <Icon size={17} />
+                              </span>
+                              <span className="event-body">
+                                <span className="event-title">
+                                  {event.title}
+                                </span>
+                                <span className="event-meta">
+                                  {event.customer || event.actor}
+                                  <span>·</span>
+                                  {event.invoice || event.actor}
+                                </span>
+                                <span className="event-actor">
+                                  {event.actor}
+                                </span>
+                              </span>
+                              <span className="event-right">
+                                <time>{clock(event.timestamp)}</time>
+                                <Badge verdict={event.verdict} />
+                                {event.amount !== undefined && (
+                                  <span className="event-amount">
+                                    {money(event.amount)}
+                                  </span>
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                    <div className="panel-footer">
+                      <span>
+                        <Database size={12} />
+                        {source === "demo"
+                          ? "Simulated audit log · No real payment captures"
+                          : "Append-only audit log"}
+                      </span>
+                      <span>
+                        Synced{" "}
+                        {lastSync.toLocaleTimeString("en-US", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        })}
+                      </span>
+                    </div>
+                  </section>
+                  {isThreatView && (
+                    <section className="guardrail-strip">
+                      <span className="guardrail-icon">
+                        <ShieldCheck size={23} />
+                      </span>
+                      <div>
+                        <strong>
+                          The model proposes. The firewall decides.
+                        </strong>
+                        <p>
+                          Deterministic rules run before every action — not
+                          after the damage.
+                        </p>
+                      </div>
+                      <span className="guardrail-pill">
+                        <span className="dot green" />
+                        ENFORCED
+                      </span>
+                    </section>
+                  )}
+                </div>
+
+                <div className="right-column">
+                  <section className="panel evidence-panel">
+                    <div className="panel-heading">
+                      <div>
+                        <div className="eyebrow">
+                          THE EVIDENCE, NOT JUST A VERDICT
+                        </div>
+                        <h2>Inside the decision</h2>
+                      </div>
+                      <span className="evidence-icon">
+                        <Fingerprint size={22} />
+                      </span>
+                    </div>
+                    {selected ? (
+                      <>
+                        <div className="evidence-summary">
+                          <Badge verdict={selected.verdict} />
+                          <span className="evidence-id">
+                            {selected.invoice || selected.id}
+                          </span>
+                          <h3>{selected.title}</h3>
+                          <p>{selected.description}</p>
+                        </div>
+                        <div className="rule-box">
+                          <LockKeyhole size={14} />
+                          <div>
+                            <span>POLICY ENFORCED</span>
+                            <strong>
+                              {selected.rule ||
+                                "Deterministic policy evaluation"}
                             </strong>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                    <div className="evidence-result">
-                      <ShieldCheck size={14} />
-                      {selected.verdict === "blocked"
-                        ? "Stopped before payment capture. No unintended charge."
-                        : selected.verdict === "escalated"
-                          ? "Capture on hold. Confirm buyer intent to continue."
-                          : "Decision recorded in the audit trail."}
-                    </div>
-                    {source === "live" && selected.chargebackEvidenceAvailable && selected.actionId && (
-                      <a
-                        className="button secondary chargeback-download"
-                        href={`/api/chargeback-evidence/${encodeURIComponent(selected.actionId)}`}
-                      >
-                        <Download size={16} />
-                        Download Chargeback Evidence Packet
-                      </a>
+                        <div className="evidence-list">
+                          {selected.evidence.map((entry, index) => (
+                            <div
+                              className="evidence-item"
+                              key={`${entry.label}-${index}`}
+                            >
+                              <span
+                                className={`evidence-dot ${entry.trusted === false ? "untrusted" : ""}`}
+                              >
+                                {entry.trusted === false ? (
+                                  <X size={10} />
+                                ) : (
+                                  <Check size={10} />
+                                )}
+                              </span>
+                              <div>
+                                <span>{entry.label}</span>
+                                <strong
+                                  className={
+                                    entry.trusted === false
+                                      ? "untrusted-text"
+                                      : ""
+                                  }
+                                >
+                                  {entry.value}
+                                </strong>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="evidence-result">
+                          <ShieldCheck size={14} />
+                          {selected.verdict === "blocked"
+                            ? "Stopped before payment capture. No unintended charge."
+                            : selected.verdict === "escalated"
+                              ? "Capture on hold. Confirm buyer intent to continue."
+                              : "Decision recorded in the audit trail."}
+                        </div>
+                        {source === "live" &&
+                          selected.chargebackEvidenceAvailable &&
+                          selected.actionId && (
+                            <a
+                              className="button secondary chargeback-download"
+                              href={`/api/chargeback-evidence/${encodeURIComponent(selected.actionId)}`}
+                            >
+                              <Download size={16} />
+                              Download Chargeback Evidence Packet
+                            </a>
+                          )}
+                      </>
+                    ) : (
+                      <div className="empty-state">
+                        Waiting for the first audited action.
+                      </div>
                     )}
-                  </>
-                ) : (
-                  <div className="empty-state">
-                    Waiting for the first audited action.
-                  </div>
-                )}
-              </section>
-
-              <section className="approval-card">
-                <div className="approval-card-top">
-                  <span className="oasis-mark">
-                    <Globe2 size={15} />
-                    oasis
-                  </span>
-                  <span className="approval-indicator">
-                    {pending.length
-                      ? `${pending.length} HUMAN DECISION`
-                      : "ALL CLEAR"}
-                  </span>
-                </div>
-                <h3>
-                  {approval
-                    ? "Some decisions are still yours."
-                    : "You’re all caught up."}
-                </h3>
-                <p>
-                  {approval
-                    ? `${approval.customer} · ${money(approval.amount)} at stake`
-                    : "No agent purchases are waiting for intent confirmation."}
-                </p>
-                <button
-                  className="button approval-button"
-                  onClick={() => setApprovalOpen(true)}
-                >
-                  {approval
-                    ? "View customer confirmation"
-                    : "View approval queue"}
-                  <ArrowRight size={16} />
-                </button>
-                <div className="approval-note">
-                  <LockKeyhole size={11} />
-                  {approval
-                    ? "Capture stays paused until the customer confirms."
-                    : "Human control. Always available."}
+                  </section>
                 </div>
               </section>
-            </div>
-          </section>
-
-          <section className="bottom-grid">
-            <div className="panel collection-panel">
-              <div className="collection-heading">
-                <div>
-                  <h2>Intended sales. Protected.</h2>
-                  <p>Clean sales against the checkout volume in scope</p>
-                </div>
-                <strong>
-                  {Math.round(progress)}
-                  <span>%</span>
-                </strong>
-              </div>
-              <div className="progress-track">
-                <div style={{ width: `${progress}%` }} />
-              </div>
-              <div className="collection-legend">
-                <span>
-                  <i />
-                  {money(data.metrics.collected)} clean sales
-                </span>
-                <span>{data.metrics.invoices} orders in scope</span>
-              </div>
-            </div>
-            <div className="panel defense-panel">
-              <span className="defense-icon">
-                <ShieldCheck size={25} />
-              </span>
-              <div>
-                <span className="eyebrow">MERCHANT PROTECTION</span>
-                <h3>
-                  {data.metrics.attacksBlocked} mistakes stopped.{" "}
-                  {data.metrics.violations} unintended captures.
-                </h3>
-                <p>
-                  {blocked.length
-                    ? "Prevent the wrong purchase. Avoid the chargeback."
-                    : "Standing watch before every agent checkout."}
-                </p>
-              </div>
-              <ArrowUpRight size={20} />
-            </div>
-          </section>
-
-          <footer className="page-footer">
-            <span>
-              <Hexagon size={13} />
-              CartGuard<span className="footer-separator">/</span>Let AI agents
-              buy. Stop the mistakes.
-            </span>
-            <div>
-              {data.integrations.map((integration) => (
-                <span
-                  title={`${integration.detail} · ${integration.status}`}
-                  key={integration.name}
+              {isAuditView && (
+                <section
+                  className="integration-strip"
+                  aria-label="Integration modes"
                 >
-                  <i
-                    className={`dot ${integration.status === "connected" || integration.status === "live" ? "green" : "neutral"}`}
-                  />
-                  {integration.name}
-                </span>
-              ))}
-            </div>
-          </footer>
+                  {data.integrations.map((integration) => {
+                    const status =
+                      source === "demo"
+                        ? "Simulated"
+                        : source !== "live"
+                          ? "Offline"
+                          : integration.status === "live"
+                            ? "Live sandbox"
+                            : integration.status === "connected"
+                              ? integration.name === "Oasis"
+                                ? "Handoff delivered"
+                                : "Live database"
+                              : integration.name === "MongoDB"
+                                ? "Local memory"
+                                : integration.name === "Oasis"
+                                  ? data.oasis?.ready
+                                    ? "Ready · not yet sent"
+                                    : "Local approval"
+                                  : integration.status === "configured"
+                                    ? "Configured · unverified"
+                                    : "Quarantine fallback";
+                    return (
+                      <div
+                        className={`integration-mode ${source === "live" && ["connected", "live"].includes(integration.status) ? "verified" : "fallback"}`}
+                        key={integration.name}
+                      >
+                        <span className="dot" />
+                        <div>
+                          <strong>
+                            {integration.name} <span>{status}</span>
+                          </strong>
+                          <p>
+                            {source === "demo"
+                              ? "Simulated only; no external service is called."
+                              : source === "offline"
+                                ? "Live backend is unavailable; showing the last synchronized state."
+                                : integration.detail}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
+            </>
+          )}
         </main>
       </div>
 
