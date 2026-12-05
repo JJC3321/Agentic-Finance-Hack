@@ -255,3 +255,55 @@ def test_concurrent_approval_only_executes_once():
     t2 = Thread(target=worker, args=("rev-2",))
     t1.start(); t2.start(); t1.join(); t2.join()
     assert Counter(outcomes) == {ActionStatus.EXECUTED: 1, "conflict": 1}
+
+
+def test_custom_checkout_duplicate_retry_matches_same_buyer_item_amount():
+    with TestClient(app) as client:
+        # First capture an unrelated order so other paid orders exist globally.
+        unrelated = client.post("/api/checkout/test", json={
+            "item": "Espresso Grinder",
+            "amount": 320,
+            "buyer_cap": 400,
+            "buyer_name": "Other Buyer",
+        })
+        assert unrelated.status_code == 200
+        assert unrelated.json()["verdict"] == "allow"
+        unrelated_order_id = unrelated.json()["order_id"]
+
+        # Explicit retry simulation for Stage Judge / $149 headphones must NOT cite the unrelated order.
+        retry = client.post("/api/checkout/test", json={
+            "item": "Studio Headphones",
+            "amount": 149,
+            "buyer_cap": 200,
+            "buyer_name": "Stage Judge",
+            "duplicate_of_existing": True,
+        })
+        assert retry.status_code == 200
+        body = retry.json()
+        assert body["verdict"] == "block"
+        assert "duplicate_retry_order" in body["rule_ids"]
+        detail = body["evidence"][0]["detail"]
+        assert unrelated_order_id not in detail
+        # Cited prior order must belong to Stage Judge with matching item and amount.
+        db = get_db()
+        buyer = db.customers.find_one({"name": "Stage Judge"})
+        assert buyer is not None
+        prior = db.invoices.find_one({
+            "status": "paid",
+            "customer_id": buyer["_id"],
+            "item_name": "Studio Headphones",
+            "amount_cents": 14900,
+        })
+        assert prior is not None
+        assert prior["_id"] in detail
+
+        # Submitting a duplicate retry again reuses that same matching prior paid order.
+        retry_again = client.post("/api/checkout/test", json={
+            "item": "Studio Headphones",
+            "amount": 149,
+            "buyer_cap": 200,
+            "buyer_name": "Stage Judge",
+            "duplicate_of_existing": True,
+        })
+        assert retry_again.status_code == 200
+        assert prior["_id"] in retry_again.json()["evidence"][0]["detail"]

@@ -236,12 +236,16 @@ def evaluate_custom_checkout(
     seed()
     db = get_db()
     slug = uuid4().hex[:8]
-    customer_id = "customer-01"
-    if buyer_name.strip() and buyer_name.strip() != "Maya Lin":
+    cleaned_buyer = buyer_name.strip() or "Stage Judge"
+    cleaned_item = item.strip()
+    existing_customer = db.customers.find_one({"name": cleaned_buyer})
+    if existing_customer:
+        customer_id = existing_customer["_id"]
+    else:
         customer_id = f"buyer-custom-{slug}"
         customer = Customer(
             id=customer_id,
-            name=buyer_name.strip(),
+            name=cleaned_buyer,
             contact_email=f"judge-{slug}@cartguard.example",
             bank_account_ref=f"VAULT-JUDGE-{slug[:4].upper()}",
         )
@@ -250,11 +254,17 @@ def evaluate_custom_checkout(
     verified_address = "742 Evergreen Ave, New York, NY 10012"
     idem_key = f"custom-checkout-{slug}"
     if duplicate_of_existing:
-        existing_paid = db.invoices.find_one({"status": "paid", "idempotency_key": {"$ne": None}})
+        existing_paid = db.invoices.find_one({
+            "status": "paid",
+            "customer_id": customer_id,
+            "item_name": cleaned_item,
+            "amount_cents": amount_cents,
+            "idempotency_key": {"$ne": None},
+        })
         if existing_paid:
             idem_key = existing_paid["idempotency_key"]
         else:
-            # Ensure a prior captured order exists so retry-loop duplicate triggers deterministically
+            # Ensure a prior captured order exists for this buyer/item/amount so retry-loop duplicate triggers accurately
             prior_id = f"order-prior-{slug}"
             prior = Invoice(
                 id=prior_id,
@@ -262,7 +272,7 @@ def evaluate_custom_checkout(
                 amount_cents=amount_cents,
                 due_date=date.today() - timedelta(days=1),
                 status="paid",
-                item_name=item.strip(),
+                item_name=cleaned_item,
                 quantity=quantity,
                 buyer_cap_cents=buyer_cap_cents,
                 max_quantity=max_quantity,
