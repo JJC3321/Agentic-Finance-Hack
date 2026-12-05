@@ -45,6 +45,7 @@ Set these **on the Python backend**, never in a `VITE_` variable:
 | `AR_SIEGE_OPERATOR_TOKEN` | Separate passcode for sending Oasis messages. Required when the API key is set; enter it in the review dialog. Never enter the Oasis API key in the browser. |
 | `DASHBOARD_PUBLIC_URL` | Reachable dashboard origin, used for the exact approval deep link. |
 | `OASIS_ORG_ID` | Optional; otherwise discovered through `GET /me/organization`. |
+| `OASIS_REVIEWER_USER_IDS` | Comma-separated Oasis member IDs to add to the new private review room. Without this, only the key creator has human access. Set this when the finance reviewer is someone else. Existing rooms must already include the reviewer. |
 | `OASIS_AGENT_ID` and `OASIS_ROOM_ID` | Optional existing teammate and room; the teammate must already be in the room. Otherwise both are created. |
 | `OASIS_ROOM_URL` | Optional exact browser URL of the room; defaults to the Oasis homepage rather than guessing its private routing. |
 

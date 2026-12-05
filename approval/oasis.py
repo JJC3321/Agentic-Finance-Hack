@@ -68,6 +68,7 @@ def _room():
             "name": "AR Siege · Human approvals", "visibility": "private",
             "description": "Policy-escalated collections actions. Only a human can decide in the audited dashboard.",
             "agent_participants": [agent_id],
+            "human_participants": [value.strip() for value in os.getenv("OASIS_REVIEWER_USER_IDS", "").split(",") if value.strip()],
         })
         room_id = room["id"]
         db.agent_state.update_one({"_id": record_id}, {"$set": {"room_id": room_id}}, upsert=True)

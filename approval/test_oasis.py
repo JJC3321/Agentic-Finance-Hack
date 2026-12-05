@@ -17,6 +17,7 @@ def isolated_db(monkeypatch):
     monkeypatch.delenv("OASIS_ROOM_ID", raising=False)
     monkeypatch.delenv("OASIS_AGENT_ID", raising=False)
     monkeypatch.delenv("AR_SIEGE_OPERATOR_TOKEN", raising=False)
+    monkeypatch.delenv("OASIS_REVIEWER_USER_IDS", raising=False)
     get_db.cache_clear()
     seed()
     yield
@@ -49,6 +50,7 @@ def test_unconfigured_oasis_preserves_pending_action_and_allows_local_human():
 def test_real_request_shape_idempotency_and_no_implicit_execution(monkeypatch):
     action = pending_action()
     monkeypatch.setenv("DASHBOARD_PUBLIC_URL", "https://dashboard.example")
+    monkeypatch.setenv("OASIS_REVIEWER_USER_IDS", "finance-owner, backup-reviewer ")
     calls = []
 
     def fake_call(method, path, **kwargs):
@@ -60,6 +62,7 @@ def test_real_request_shape_idempotency_and_no_implicit_execution(monkeypatch):
             return {"agent_id": "finance-teammate"}
         if path.endswith("/rooms"):
             assert kwargs["json"]["agent_participants"] == ["finance-teammate"]
+            assert kwargs["json"]["human_participants"] == ["finance-owner", "backup-reviewer"]
             return {"id": "review-room"}
         assert path == "/rooms/review-room/messages"
         payload = kwargs["json"]
