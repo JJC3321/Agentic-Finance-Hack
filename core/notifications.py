@@ -1,10 +1,18 @@
+import base64
+import json
+import os
 import secrets
+import smtplib
+from email.message import EmailMessage
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from core.actions import resolve_action
 from core.db import document, get_db, load
 from core.models import (
     ActionStatus,
     BuyerConfirmation,
+    DeliveryStatus,
     NotificationChannel,
     NotificationStatus,
     now,
@@ -30,6 +38,101 @@ def _choose_channel(
     return NotificationChannel.EMAIL
 
 
+def _public_base_url() -> str:
+    return os.getenv("CARTGUARD_PUBLIC_URL", "").strip().rstrip("/")
+
+
+def _send_email_transport(recipient: str, subject: str, body: str) -> tuple[DeliveryStatus, str]:
+    resend_key = os.getenv("RESEND_API_KEY", "").strip()
+    if resend_key:
+        sender = os.getenv("RESEND_FROM", "CartGuard <onboarding@resend.dev>").strip()
+        payload = json.dumps({"from": sender, "to": [recipient], "subject": subject, "text": body}).encode()
+        req = Request(
+            "https://api.resend.com/emails",
+            data=payload,
+            headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(req, timeout=8) as resp:
+                if 200 <= resp.status < 300:
+                    return DeliveryStatus.SENT, f"Email delivered via Resend to {recipient}."
+                return DeliveryStatus.FAILED, f"Resend returned HTTP {resp.status}."
+        except Exception as exc:
+            return DeliveryStatus.FAILED, f"Resend email delivery failed: {exc}"
+
+    smtp_host = os.getenv("SMTP_HOST", "").strip()
+    if smtp_host:
+        smtp_port = int(os.getenv("SMTP_PORT", "587"))
+        smtp_user = os.getenv("SMTP_USER", "").strip()
+        smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
+        sender = os.getenv("SMTP_FROM", smtp_user or "cartguard@localhost").strip()
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = sender
+        msg["To"] = recipient
+        msg.set_content(body)
+        try:
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=8) as server:
+                if smtp_port == 587:
+                    server.starttls()
+                if smtp_user and smtp_password:
+                    server.login(smtp_user, smtp_password)
+                server.send_message(msg)
+            return DeliveryStatus.SENT, f"Email delivered via SMTP to {recipient}."
+        except Exception as exc:
+            return DeliveryStatus.FAILED, f"SMTP email delivery failed: {exc}"
+
+    return DeliveryStatus.PREVIEW, "Preview only: no SMTP or Resend email transport configured."
+
+
+def _send_sms_transport(recipient: str, body: str) -> tuple[DeliveryStatus, str]:
+    sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+    token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+    sender = os.getenv("TWILIO_FROM_NUMBER", "").strip()
+    if sid and token and sender:
+        auth = base64.b64encode(f"{sid}:{token}".encode()).decode()
+        data = urlencode({"To": recipient, "From": sender, "Body": body}).encode()
+        req = Request(
+            f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
+            data=data,
+            headers={"Authorization": f"Basic {auth}", "Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        try:
+            with urlopen(req, timeout=8) as resp:
+                if 200 <= resp.status < 300:
+                    return DeliveryStatus.SENT, f"SMS delivered via Twilio to {recipient}."
+                return DeliveryStatus.FAILED, f"Twilio returned HTTP {resp.status}."
+        except Exception as exc:
+            return DeliveryStatus.FAILED, f"Twilio SMS delivery failed: {exc}"
+
+    return DeliveryStatus.PREVIEW, "Preview only: no Twilio SMS transport configured."
+
+
+def _deliver_notification(
+    channel: NotificationChannel,
+    recipient_email: str | None,
+    recipient_phone: str | None,
+    subject: str,
+    body: str,
+) -> tuple[DeliveryStatus, str]:
+    results: list[tuple[DeliveryStatus, str]] = []
+    if channel in {NotificationChannel.EMAIL, NotificationChannel.BOTH} and recipient_email:
+        results.append(_send_email_transport(recipient_email, subject, body))
+    if channel in {NotificationChannel.SMS, NotificationChannel.BOTH} and recipient_phone:
+        results.append(_send_sms_transport(recipient_phone, body))
+    if not results:
+        return DeliveryStatus.PREVIEW, "Preview only: no recipient contact or outbound transport configured."
+    statuses = {st for st, _ in results}
+    detail = " ".join(msg for _, msg in results)
+    if DeliveryStatus.SENT in statuses and DeliveryStatus.FAILED not in statuses:
+        return DeliveryStatus.SENT, detail
+    if DeliveryStatus.FAILED in statuses:
+        return DeliveryStatus.FAILED, detail
+    return DeliveryStatus.PREVIEW, detail
+
+
 def send_buyer_confirmation(
     *,
     action_id: str,
@@ -45,7 +148,7 @@ def send_buyer_confirmation(
     agent_confidence: float = 0.0,
     agent_signals: list[str] | None = None,
 ) -> BuyerConfirmation:
-    """Generate and persist a customer email/SMS confirmation notification for a held checkout."""
+    """Generate, optionally deliver via configured transport, and persist a customer confirmation notification."""
     db = get_db()
     existing = db.buyer_notifications.find_one({"action_id": action_id})
     if existing:
@@ -57,23 +160,30 @@ def send_buyer_confirmation(
     token = f"cg-{secrets.token_urlsafe(12)}"
     amount_str = f"${amount_cents / 100:,.2f}"
     signals = list(agent_signals or [])
-    confirm_url = f"/api/confirmations/{token}/confirm"
-    deny_url = f"/api/confirmations/{token}/deny"
+
+    base_url = _public_base_url()
+    confirmation_url = f"{base_url}/?confirmation={token}"
+    confirm_url = f"{base_url}/?confirmation={token}&intent=confirm"
+    deny_url = f"{base_url}/?confirmation={token}&intent=deny"
+    confirm_api_url = f"/api/confirmations/{token}/confirm"
+    deny_api_url = f"/api/confirmations/{token}/deny"
 
     if agent_detected:
         subject = f"CartGuard Alert: Confirm AI agent purchase of {item_name} ({amount_str})"
-        signal_note = f" Signals: {', '.join(signals)}." if signals else ""
+        signal_note = f" Signals: {", ".join(signals)}." if signals else ""
         message = (
             f"Hi {buyer_name}, an automated shopping agent is attempting to buy "
             f"{item_name} for {amount_str} using your checkout details.{signal_note} "
-            f"Payment capture is held until you confirm ({confirm_url}) or deny ({deny_url})."
+            f"Payment capture is held until you review and confirm or deny: {confirmation_url}"
         )
     else:
         subject = f"CartGuard Confirmation: Approve {item_name} ({amount_str}) before capture"
         message = (
             f"Hi {buyer_name}, your checkout for {item_name} ({amount_str}) requires "
-            f"confirmation before payment capture. Confirm ({confirm_url}) or deny ({deny_url})."
+            f"confirmation before payment capture. Review and confirm or deny: {confirmation_url}"
         )
+
+    delivery_status, delivery_detail = _deliver_notification(channel, email, phone, subject, message)
 
     record = BuyerConfirmation(
         id=f"notif-{action_id}",
@@ -92,8 +202,13 @@ def send_buyer_confirmation(
         agent_signals=signals,
         subject=subject,
         message=message,
+        confirmation_url=confirmation_url,
         confirm_url=confirm_url,
         deny_url=deny_url,
+        confirm_api_url=confirm_api_url,
+        deny_api_url=deny_api_url,
+        delivery_status=delivery_status,
+        delivery_detail=delivery_detail,
     )
     db.buyer_notifications.insert_one(document(record))
     return record
