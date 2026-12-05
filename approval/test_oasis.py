@@ -66,7 +66,7 @@ def test_real_request_shape_idempotency_and_no_implicit_execution(monkeypatch):
         assert payload["idempotency_key"] == f"ar-siege-review-{action.id}"
         assert f"https://dashboard.example/?approval={action.id}" in payload["content"]
         assert "high_value_approval" in payload["content"]
-        assert "Juniper Tools" in payload["content"]
+        assert get_db().customers.find_one({"_id": "customer-05"})["name"] in payload["content"]
         return {"id": "real-message-id"}
 
     monkeypatch.setattr(oasis, "_call", fake_call)
@@ -117,7 +117,7 @@ def test_context_is_metadata_and_does_not_expose_credentials(monkeypatch):
         response = client.get("/api/approvals/context")
         assert response.status_code == 200
         body = response.json()
-        assert body["customers"]["customer-05"]["name"] == "Juniper Tools"
+        assert body["customers"]["customer-05"]["name"] == get_db().customers.find_one({"_id": "customer-05"})["name"]
         assert body["invoices"]["invoice-05"]["amount_cents"] == 720000
         assert body["invoice_count"] == 20
         assert "not-a-real-key" not in response.text
