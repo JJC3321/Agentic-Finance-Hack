@@ -10,15 +10,15 @@ export type BuyerNotification = AgentDetection & {
   order_id: string;
   buyer_name: string;
   item_name: string;
-  quantity?: number;
+  quantity: number;
   amount_cents: number;
   channel: "email" | "sms" | "both";
   recipient_email: string | null;
   recipient_phone: string | null;
   subject: string;
   status: "sent" | "confirmed" | "denied";
-  delivery_status?: string;
-  delivery_detail?: string;
+  delivery_status: "preview" | "sent" | "failed";
+  delivery_detail: string;
 };
 // Only the private, token-bound customer endpoint returns decision capabilities.
 export type BuyerConfirmation = BuyerNotification & {
