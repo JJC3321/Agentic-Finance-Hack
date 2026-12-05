@@ -618,22 +618,24 @@ export default function App() {
                   ? "Simulated"
                   : source !== "live"
                     ? "Offline"
-                    : integration.status === "connected"
-                      ? integration.name === "Oasis"
-                        ? "Handoff delivered"
-                        : "Live database"
-                      : integration.name === "MongoDB"
-                        ? "Local memory"
-                        : integration.name === "Oasis"
-                          ? data.oasis?.ready
-                            ? "Ready · not yet sent"
-                            : "Local approval"
-                          : integration.status === "configured"
-                            ? "Configured · unverified"
-                            : "Quarantine fallback";
+                    : integration.status === "live"
+                      ? "Live sandbox"
+                      : integration.status === "connected"
+                        ? integration.name === "Oasis"
+                          ? "Handoff delivered"
+                          : "Live database"
+                        : integration.name === "MongoDB"
+                          ? "Local memory"
+                          : integration.name === "Oasis"
+                            ? data.oasis?.ready
+                              ? "Ready · not yet sent"
+                              : "Local approval"
+                            : integration.status === "configured"
+                              ? "Configured · unverified"
+                              : "Quarantine fallback";
               return (
                 <div
-                  className={`integration-mode ${source === "live" && integration.status === "connected" ? "verified" : "fallback"}`}
+                  className={`integration-mode ${source === "live" && ["connected", "live"].includes(integration.status) ? "verified" : "fallback"}`}
                   key={integration.name}
                 >
                   <span className="dot" />
@@ -703,7 +705,11 @@ export default function App() {
                         : tab === "Audit trail"
                           ? "Audit trail"
                           : "Live activity"}
-                      <span className="count">{data.events.length}</span>
+                      <span className="count">
+                        {tab === "Threat defense"
+                          ? blocked.length
+                          : data.events.length}
+                      </span>
                     </h2>
                     <p>Every move. Every decision. Nothing hidden.</p>
                   </div>

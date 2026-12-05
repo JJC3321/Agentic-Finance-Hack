@@ -8,6 +8,7 @@ from core.actions import resolve_action
 from core.db import get_db, load
 from core.models import ActionRecord, ActionStatus
 from approval.oasis import OasisUnavailable, send_review
+from sandbox.inspector import GUEST_FLAGS, PDF_DATA_PREFIX, _demo_findings
 
 
 router = APIRouter(prefix="/api/approvals")
@@ -48,6 +49,21 @@ def dashboard_context():
         "Oasis is not connected. Use the audited local human decision below."
     )
     sandbox_fallback = db.actions.find_one({"decision.evidence.observed": {"$regex": "sandbox_unavailable"}}) is not None
+    # Only the core's PDF-inspection evidence plus a validated guest verdict
+    # proves a live result. A configured key or cached fallback flag does not.
+    sandbox_live = db.actions.find_one({"decision.evidence": {"$elemMatch": {
+        "rule_id": "untrusted_attachment",
+        "detail": {"$regex": "^Archil PDF inspection"},
+        "observed": {"$regex": f"^({'|'.join(sorted(GUEST_FLAGS))}):", "$not": {"$regex": "sandbox_unavailable"}},
+    }}}) is not None
+    # Startup caches validated PDF verdicts. Existing action IDs intentionally
+    # retain their original decisions, so fresh preflight can be the only proof.
+    preflight_live = any(
+        url.startswith(PDF_DATA_PREFIX)
+        and all(flag.partition(":")[0] in GUEST_FLAGS for flag in findings)
+        for url, findings in list(_demo_findings.items())
+    )
+    sandbox_live = sandbox_live or preflight_live
     oasis_sent = any(row.get("status") == "sent" for row in oasis_requests.values())
     return {
         "customers": {row["_id"]: {"name": row["name"]} for row in db.customers.find()},
@@ -61,7 +77,7 @@ def dashboard_context():
         "oasis": {"ready": oasis_ready, "detail": oasis_detail},
         "integrations": [
             {"name": "MongoDB", "status": "connected" if os.getenv("MONGODB_URI") else "local", "detail": "Connected database stores this audit" if os.getenv("MONGODB_URI") else "Local in-memory store; resets on restart. Not Atlas."},
-            {"name": "Archil", "status": "fallback" if sandbox_fallback else "configured" if os.getenv("ARCHIL_API_KEY") else "local", "detail": "PDF quarantined; remote inspection did not complete" if sandbox_fallback else "Key configured; remote execution is not verified here" if os.getenv("ARCHIL_API_KEY") else "Quarantine fallback; no remote inspection"},
+            {"name": "Archil", "status": "live" if sandbox_live else "fallback" if sandbox_fallback else "configured" if os.getenv("ARCHIL_API_KEY") else "local", "detail": "Remote PDF inspection verified" + ("; audit also contains quarantined attempts" if sandbox_fallback else "") if sandbox_live else "PDF quarantined; remote inspection did not complete" if sandbox_fallback else "Key configured; remote execution is not verified here" if os.getenv("ARCHIL_API_KEY") else "Quarantine fallback; no remote inspection"},
             {"name": "Oasis", "status": "connected" if oasis_ready and oasis_sent else "configured" if oasis_ready else "local", "detail": "Review handoff delivered; decisions stay audited here" if oasis_ready and oasis_sent else "Ready to route; delivery not yet verified" if oasis_ready else "Local human approval; no Oasis handoff"},
         ],
     }

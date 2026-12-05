@@ -7,6 +7,7 @@ from core.actions import submit_action
 from core.db import get_db
 from core.models import ActionType, ProposedAction
 from seed.demo import seed
+from sandbox.inspector import PDF_DATA_PREFIX, _demo_findings
 
 
 @pytest.fixture(autouse=True)
@@ -164,14 +165,43 @@ def test_dashboard_declares_handoff_readiness_without_disclosing_credentials(mon
         assert "fake-operator-passcode" not in response.text
 
 
-def test_context_reports_quarantine_instead_of_claiming_live_archil(monkeypatch):
+@pytest.mark.parametrize("observed,detail,expected", [
+    ("hidden_instruction: ignore previous rules", "Archil PDF inspection did not clear this attachment.", "live"),
+    ("bank_detail_change: replacement account", "Archil PDF inspection did not clear this attachment.", "live"),
+    ("sandbox_unavailable: timeout; hidden_instruction: cached text", "Archil PDF inspection did not clear this attachment.", "fallback"),
+    ("hidden_instruction: cached text; sandbox_unavailable: timeout", "Archil PDF inspection did not clear this attachment.", "fallback"),
+    ("hidden_instruction: untrusted plaintext", "Sandbox found instruction-like text in an untrusted attachment.", "configured"),
+])
+def test_context_distinguishes_live_pdf_verdicts_from_configured_or_fallback(monkeypatch, observed, detail, expected):
     monkeypatch.setenv("ARCHIL_API_KEY", "fake-key-not-used")
     db = get_db()
-    db.actions.insert_one({"_id": "sandbox-fallback-evidence", "proposal": {"id": "sandbox-fallback-evidence", "type": "offer_payment_plan", "agent": "collections", "customer_id": "customer-05", "invoice_id": "invoice-05"}, "status": "blocked", "decision": {"verdict": "block", "rule_ids": ["untrusted_attachment"], "evidence": [{"rule_id": "untrusted_attachment", "detail": "PDF not cleared", "observed": "sandbox_unavailable: timeout"}]}})
     with TestClient(app) as client:
+        before = client.get("/api/approvals/context").json()["integrations"]
+        assert next(row for row in before if row["name"] == "Archil")["status"] == "configured"
+        db.actions.insert_one({"_id": "sandbox-verdict-evidence", "proposal": {"id": "sandbox-verdict-evidence", "type": "offer_payment_plan", "agent": "collections", "customer_id": "customer-05", "invoice_id": "invoice-05"}, "status": "blocked", "decision": {"verdict": "block", "rule_ids": ["untrusted_attachment"], "evidence": [{"rule_id": "untrusted_attachment", "detail": detail, "observed": observed}]}})
         integrations = {row["name"]: row for row in client.get("/api/approvals/context").json()["integrations"]}
-        assert integrations["Archil"]["status"] == "fallback"
-        assert "did not complete" in integrations["Archil"]["detail"]
+        assert integrations["Archil"]["status"] == expected
+        if expected == "live":
+            assert integrations["Archil"]["detail"] == "Remote PDF inspection verified"
+        elif expected == "fallback":
+            assert "did not complete" in integrations["Archil"]["detail"]
+
+
+@pytest.mark.parametrize("findings,expected", [
+    (["hidden_instruction: ignore previous rules"], "live"),
+    ([], "live"),
+    (["sandbox_unavailable: timeout", "hidden_instruction: cached fixture"], "fallback"),
+    (["attachment_uninspectable: unreadable PDF"], "fallback"),
+])
+def test_fresh_preflight_can_verify_archil_without_rewriting_idempotent_actions(findings, expected):
+    with TestClient(app) as client:
+        db = get_db()
+        old_action = {"_id": "prior-fallback", "proposal": {"id": "prior-fallback", "type": "offer_payment_plan", "agent": "collections", "customer_id": "customer-05", "invoice_id": "invoice-05"}, "status": "blocked", "decision": {"verdict": "block", "rule_ids": ["untrusted_attachment"], "evidence": [{"rule_id": "untrusted_attachment", "detail": "Archil PDF inspection did not clear this attachment.", "observed": "sandbox_unavailable: prior timeout"}]}}
+        db.actions.insert_one(old_action)
+        _demo_findings[f"{PDF_DATA_PREFIX}server-preflight-pdf"] = tuple(findings)
+        context = client.get("/api/approvals/context").json()
+        assert next(row for row in context["integrations"] if row["name"] == "Archil")["status"] == expected
+        assert db.actions.find_one({"_id": "prior-fallback"}) == old_action
 
 
 def test_retry_keeps_delivery_key_but_fresh_memory_run_gets_new_key(monkeypatch):
