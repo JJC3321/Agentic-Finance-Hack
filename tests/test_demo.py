@@ -313,8 +313,10 @@ def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
     with TestClient(app) as client:
         res = client.post("/api/checkout/test", json={
             "item": "Sony WH-1000XM5 Headphones",
-            "amount": 249,
-            "buyer_cap": 300,
+            "amount": 498,
+            "buyer_cap": 600,
+            "quantity": 2,
+            "max_quantity": 3,
             "buyer_name": "Jian Chen",
             "buyer_email": "jian@example.com",
             "buyer_phone": "+1-555-0199",
@@ -333,34 +335,53 @@ def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
         assert body["agent_detection"]["agent_confidence"] >= 0.9
         assert any("OpenAI-Operator" in s for s in body["agent_detection"]["agent_signals"])
 
-        notif = body["notification"]
-        assert notif is not None
-        assert notif["status"] == "sent"
-        assert notif["channel"] == "both"
-        assert notif["recipient_email"] == "jian@example.com"
-        assert notif["recipient_phone"] == "+1-555-0199"
-        assert notif["action_id"] == body["action_id"]
-        assert notif["confirmation_url"] == f"/?confirmation={notif['token']}"
-        assert notif["confirm_url"] == f"/?confirmation={notif['token']}&intent=confirm"
-        assert notif["deny_url"] == f"/?confirmation={notif['token']}&intent=deny"
-        assert notif["confirm_api_url"].endswith("/confirm")
-        assert notif["deny_api_url"].endswith("/deny")
-        assert notif["delivery_status"] == "preview"
-        assert "Preview only" in notif["delivery_detail"]
+        # Merchant-visible notification summary must NEVER expose buyer capability token or private links
+        pub = body["notification"]
+        assert pub is not None
+        assert pub["status"] == "sent"
+        assert pub["channel"] == "both"
+        assert pub["quantity"] == 2
+        assert pub["recipient_email"] == "jian@example.com"
+        assert pub["recipient_phone"] == "+1-555-0199"
+        assert pub["action_id"] == body["action_id"]
+        assert pub["delivery_status"] == "preview"
+        assert "Preview only" in pub["delivery_detail"]
+        for private_key in ("token", "confirmation_url", "confirm_url", "deny_url", "confirm_api_url", "deny_api_url", "message"):
+            assert private_key not in pub
+        assert "/?confirmation=" not in str(pub)
 
-        # Listed in /api/confirmations and /api/approvals/context
+        # GET /api/confirmations also returns merchant-safe summaries without tokens/links
         listed = client.get("/api/confirmations?status=sent")
         assert listed.status_code == 200
-        assert any(n["token"] == notif["token"] for n in listed.json())
+        matched = [n for n in listed.json() if n["action_id"] == body["action_id"]]
+        assert len(matched) == 1
+        assert matched[0]["quantity"] == 2
+        for private_key in ("token", "confirmation_url", "confirm_url", "deny_url", "confirm_api_url", "deny_api_url", "message"):
+            assert private_key not in matched[0]
 
-        ctx = client.get("/api/approvals/context").json()
-        assert body["action_id"] in ctx["buyer_notifications"]
+        # Buyer opens unguessable token link from email/SMS -> full BuyerConfirmation with quantity & message
+        stored = get_db().buyer_notifications.find_one({"action_id": body["action_id"]})
+        assert stored is not None
+        token = stored["token"]
+        full_res = client.get(f"/api/confirmations/{token}")
+        assert full_res.status_code == 200
+        notif = full_res.json()
+        assert notif["token"] == token
+        assert notif["quantity"] == 2
+        assert "2x Sony WH-1000XM5 Headphones" in notif["subject"]
+        assert "2x Sony WH-1000XM5 Headphones" in notif["message"]
+        assert notif["confirmation_url"] == f"/?confirmation={token}"
+        assert notif["confirm_url"] == f"/?confirmation={token}&intent=confirm"
+        assert notif["deny_url"] == f"/?confirmation={token}&intent=deny"
+        assert notif["confirm_api_url"].endswith("/confirm")
+        assert notif["deny_api_url"].endswith("/deny")
 
-        # Customer confirms via email/SMS link -> rechecks policy and captures payment
+        # Customer confirms via POST confirm_api_url -> rechecks policy and captures payment
         confirm_res = client.post(notif["confirm_api_url"])
         assert confirm_res.status_code == 200
         cbody = confirm_res.json()
         assert cbody["confirmation"]["status"] == "confirmed"
+        assert cbody["confirmation"]["quantity"] == 2
         assert cbody["action"]["status"] == "executed"
 
         # Second confirmation attempt is rejected with 409
@@ -382,10 +403,13 @@ def test_agent_checkout_customer_deny_blocks_capture():
         assert res.status_code == 200
         body = res.json()
         assert body["verdict"] == "escalate"
-        notif = body["notification"]
-        assert notif["channel"] == "sms"
-        assert notif["recipient_phone"] == "+1-555-0177"
+        pub = body["notification"]
+        assert pub["channel"] == "sms"
+        assert pub["recipient_phone"] == "+1-555-0177"
+        assert "token" not in pub
 
+        token = get_db().buyer_notifications.find_one({"action_id": body["action_id"]})["token"]
+        notif = client.get(f"/api/confirmations/{token}").json()
         deny_res = client.post(notif["deny_api_url"])
         assert deny_res.status_code == 200
         dbody = deny_res.json()
@@ -409,7 +433,8 @@ def test_agent_checkout_confirm_rechecks_policy_before_capture():
         })
         assert res.status_code == 200
         body = res.json()
-        notif = body["notification"]
+        token = get_db().buyer_notifications.find_one({"action_id": body["action_id"]})["token"]
+        notif = client.get(f"/api/confirmations/{token}").json()
 
         # Mutate order to already paid before customer clicks confirm -> policy recheck must block
         get_db().invoices.update_one({"_id": body["order_id"]}, {"$set": {"status": "paid"}})

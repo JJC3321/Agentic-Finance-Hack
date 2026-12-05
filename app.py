@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from approval.routes import router as approval_router
 from core.cartguard import checkout_pdf_urls, evaluate_custom_checkout, run_checkout_round
 from core.db import get_db, load
-from core.models import ActionStatus, ActionType, AuditEvent, BuyerConfirmation, InvoiceStatus, Verdict
+from core.models import ActionStatus, ActionType, AuditEvent, BuyerConfirmation, InvoiceStatus, PublicBuyerConfirmation, Verdict
 from core.notifications import get_confirmation, list_confirmations, respond_to_confirmation
 from sandbox.inspector import clear_demo_pdf_findings, preflight_demo_pdfs
 from seed.demo import seed
@@ -96,7 +96,7 @@ def checkout_test(payload: CheckoutTestRequest):
     )
 
 
-@app.get("/api/confirmations", response_model=list[BuyerConfirmation])
+@app.get("/api/confirmations", response_model=list[PublicBuyerConfirmation])
 def get_confirmations(status: str | None = None):
     return list_confirmations(status=status)
 
