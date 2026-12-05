@@ -1,22 +1,15 @@
 import { useEffect, useState } from "react";
-import {
-  Check,
-  Clock3,
-  ExternalLink,
-  Mail,
-  ShieldCheck,
-  X,
-} from "lucide-react";
+import { Check, Clock3, Mail, ShieldCheck, X } from "lucide-react";
 import { request } from "./api";
-import type { BuyerConfirmation } from "./types";
+import type { BuyerConfirmation, BuyerNotification } from "./types";
 
 const money = (cents: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
     cents / 100,
   );
-const channelName = (channel: BuyerConfirmation["channel"]) =>
+const channelName = (channel: BuyerNotification["channel"]) =>
   channel === "both" ? "Email + SMS" : channel === "sms" ? "SMS" : "Email";
-const recipients = (item: BuyerConfirmation) =>
+const recipients = (item: BuyerNotification) =>
   [
     item.channel !== "sms" && item.recipient_email,
     item.channel !== "email" && item.recipient_phone,
@@ -26,10 +19,8 @@ const recipients = (item: BuyerConfirmation) =>
 
 export function ConfirmationNotice({
   notification,
-  readOnly = false,
 }: {
-  notification: BuyerConfirmation;
-  readOnly?: boolean;
+  notification: BuyerNotification;
 }) {
   const sent = notification.delivery_status === "sent";
   return (
@@ -66,24 +57,10 @@ export function ConfirmationNotice({
             : "Notification preview · delivery not verified"}
       </p>
       {notification.delivery_detail && <p>{notification.delivery_detail}</p>}
-      <details>
-        <summary>View notification message</summary>
-        <strong>{notification.subject}</strong>
-        <p className="notification-message">{notification.message}</p>
-      </details>
-      {!readOnly && (
-        <a
-          className="button secondary customer-view-link"
-          href={`/?confirmation=${encodeURIComponent(notification.token)}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Open customer view <ExternalLink size={14} />
-        </a>
-      )}
+      <p>{notification.subject}</p>
       <p className="notification-help">
         {notification.status === "sent"
-          ? "Only the customer can confirm this purchase. A merchant or Oasis review cannot replace their consent."
+          ? "Customer confirmation links stay private. The checkout contact—not the merchant or Oasis—must respond."
           : "The customer's decision and checkout policy are recorded in the audit log."}
       </p>
     </section>

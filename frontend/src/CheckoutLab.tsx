@@ -10,7 +10,7 @@ import {
 import type {
   AgentDetection,
   AuditEvent,
-  BuyerConfirmation,
+  BuyerNotification,
   CheckoutRequest,
   Evidence,
   Verdict,
@@ -25,7 +25,7 @@ export type CheckoutOutcome = {
   evidence: Evidence[];
   denied?: boolean;
   detection?: AgentDetection;
-  notification?: BuyerConfirmation | null;
+  notification?: BuyerNotification | null;
 };
 
 const defaultCheckout: CheckoutRequest = {
@@ -102,7 +102,7 @@ export default function CheckoutLab({
   enabled: boolean;
   demo: boolean;
   events: AuditEvent[];
-  notifications: BuyerConfirmation[];
+  notifications: BuyerNotification[];
   onSubmit: (checkout: CheckoutRequest) => Promise<CheckoutOutcome>;
   onInspect: (actionId: string) => void;
   onReview: (actionId: string) => void;
@@ -502,9 +502,7 @@ export default function CheckoutLab({
                 ))}
               </div>
             )}
-            {notification && (
-              <ConfirmationNotice notification={notification} readOnly={demo} />
-            )}
+            {notification && <ConfirmationNotice notification={notification} />}
             <div className="checkout-result-evidence">
               {outcome.evidence.map((entry, index) => (
                 <div key={`${entry.label}-${index}`}>

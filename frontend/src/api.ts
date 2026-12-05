@@ -1,7 +1,7 @@
 import type {
   Approval,
   AuditEvent,
-  BuyerConfirmation,
+  BuyerNotification,
   CheckoutRequest,
   CheckoutResponse,
   Dashboard,
@@ -62,7 +62,7 @@ type Context = {
     { url?: string; status: "sent" | "unavailable" }
   >;
   oasis: NonNullable<Dashboard["oasis"]>;
-  buyer_notifications: Record<string, BuyerConfirmation>;
+  buyer_notifications: Record<string, BuyerNotification>;
 };
 const actionLabels: Record<string, string> = {
   capture_payment: "Capture agent purchase",

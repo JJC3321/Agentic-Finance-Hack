@@ -14,6 +14,19 @@ from sandbox.inspector import GUEST_FLAGS, PDF_DATA_PREFIX, _demo_findings
 router = APIRouter(prefix="/api/approvals")
 
 
+def _notification_summary(row: dict) -> dict:
+    """Merchant display metadata must never carry the buyer's decision token."""
+    public_fields = (
+        "action_id", "order_id", "customer_id", "buyer_name", "item_name",
+        "quantity", "amount_cents", "channel", "recipient_email", "recipient_phone",
+        "agent_detected", "agent_confidence", "agent_signals", "subject",
+        "delivery_status", "delivery_detail", "status", "created_at", "responded_at",
+        "responded_by",
+    )
+    notification = load(BuyerConfirmation, row).model_dump(mode="json")
+    return {"id": notification["id"], **{key: notification[key] for key in public_fields if key in notification}}
+
+
 class Review(BaseModel):
     approved: bool
     reviewer: str = Field(min_length=1)
@@ -74,7 +87,7 @@ def dashboard_context():
         "action_count": db.actions.count_documents({}),
         "blocked_count": db.actions.count_documents({"status": "blocked", "decision.fraud_amount": {"$gt": 0}}),
         "oasis_requests": oasis_requests,
-        "buyer_notifications": {row["action_id"]: load(BuyerConfirmation, row) for row in db.buyer_notifications.find()},
+        "buyer_notifications": {row["action_id"]: _notification_summary(row) for row in db.buyer_notifications.find()},
         "oasis": {"ready": oasis_ready, "detail": oasis_detail},
         "integrations": [
             {"name": "MongoDB", "status": "connected" if os.getenv("MONGODB_URI") else "local", "detail": "Connected database stores this audit" if os.getenv("MONGODB_URI") else "Local in-memory store; resets on restart. Not Atlas."},
@@ -114,7 +127,7 @@ def review_action(action_id: str, review: Review):
         ):
             raise HTTPException(
                 status_code=409,
-                detail="Customer confirmation is required. A merchant review cannot approve on the customer's behalf; use the customer confirmation link.",
+                detail="Customer confirmation is required. A merchant review cannot approve on the customer's behalf; the customer must use their private email/SMS confirmation link.",
             )
     try:
         return resolve_action(action_id, approved=review.approved, reviewer=review.reviewer)

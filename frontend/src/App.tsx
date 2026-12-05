@@ -1175,10 +1175,7 @@ export default function App() {
                 <h2 id="approval-heading">{approval.title}</h2>
                 <p className="modal-description">{approval.description}</p>
                 {approval.notification && (
-                  <ConfirmationNotice
-                    notification={approval.notification}
-                    readOnly={source !== "live"}
-                  />
+                  <ConfirmationNotice notification={approval.notification} />
                 )}
                 <div className="approval-facts">
                   <div>

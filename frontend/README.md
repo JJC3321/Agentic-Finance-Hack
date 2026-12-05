@@ -64,11 +64,12 @@ headless-browser detection). The backend—not the browser—decides whether an 
 was detected and whether payment must be held.
 
 Held checkouts show the notification recipient/channel, the backend's actual
-delivery status, and a link to the customer view. `preview` is explicitly not
+delivery status, but never expose the private buyer decision link. `preview` is explicitly not
 email/SMS delivery; `sent` means the backend submitted to its delivery provider;
 `failed` stays visibly failed with capture held. Configure delivery on the backend.
 
-The customer opens `/?confirmation=<token>` to review the exact purchase and
+The customer opens the private `/?confirmation=<token>` link from their email/SMS
+to review the item, quantity, and total and
 explicitly choose **Yes, I want this purchase** or **No, stop this purchase**.
 Opening a link (including `&intent=confirm` or `&intent=deny`) never makes a
 decision. Only the corresponding POST confirmation endpoint mutates the order,
