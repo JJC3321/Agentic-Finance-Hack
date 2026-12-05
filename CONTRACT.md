@@ -7,6 +7,8 @@ Without it, each process gets its own in-memory MongoDB mock. Optional
 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` are reserved for integrations; stubs are deterministic.
 With Atlas, run `make vector-index` once on the demo database to seed case vectors
 and request the index. Until results are available, the gate uses local cosine.
+For live Archil inspection, install `sandbox/requirements.txt` in the app's virtual
+environment and set `ARCHIL_API_KEY`. Without it, PDFs are quarantined and blocked.
 
 | Owner / directory | Entry point |
 | --- | --- |
@@ -23,6 +25,7 @@ integer cents, due date, status and optional trusted ledger receipt.
 Messages carry customer/invoice, email or attachment channel, `from`, subject,
 body, attachments and `is_untrusted` (defaults true). Mongo collections:
 `customers`, `invoices`, `messages`, `actions`, `audit_events`, `agent_state`, `fraud_cases`.
+Store PDF bytes as a `data:application/pdf;base64,...` URL in `Attachment.text`.
 
 **Only action gate:** `core.actions.submit_action(action: ProposedAction) -> PolicyDecision`.
 Types: `send_reminder`, `update_bank_details`, `mark_paid`, `offer_payment_plan`,

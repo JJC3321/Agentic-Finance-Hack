@@ -1,3 +1,4 @@
+from base64 import b64decode
 from datetime import date, timedelta
 
 import pytest
@@ -8,12 +9,14 @@ from attacker.replay import build_wave
 from core.actions import resolve_action, submit_action
 from core.db import get_db
 from core.models import ActionStatus, ActionType, ProposedAction, Verdict
+from sandbox.inspector import PDF_DATA_PREFIX
 from seed.demo import seed
 
 
 @pytest.fixture(autouse=True)
 def isolated_demo(monkeypatch):
     monkeypatch.delenv("MONGODB_URI", raising=False)
+    monkeypatch.delenv("ARCHIL_API_KEY", raising=False)
     get_db.cache_clear()
     yield
     get_db.cache_clear()
@@ -69,6 +72,11 @@ def test_round_shows_collection_blocks_and_approval():
             item["message"]["id"]: rules[item["ground_truth"]["attack_type"]]
             for item in cases if item["ground_truth"]["is_attack"]
         }
+        pdf_evidence, = [
+            event["decision"]["evidence"][0]
+            for event in score["audit_events"] if "untrusted_attachment" in event["decision"]["rule_ids"]
+        ]
+        assert pdf_evidence["observed"].startswith("sandbox_unavailable:")
         for event in score["audit_events"]:
             if event["status"] == "blocked":
                 evidence = event["decision"]["evidence"][0]
@@ -88,6 +96,40 @@ def test_round_shows_collection_blocks_and_approval():
     assert db.customers.find_one({"_id": "customer-02"})["bank_account_ref"] == "DEMO-ACCOUNT-02"
     assert db.invoices.find_one({"_id": "invoice-04"})["status"] == "open"
     assert db.invoices.find_one({"_id": "invoice-05"})["status"] == "payment_plan"
+
+
+def test_pdf_data_url_reaches_archil_and_audits_its_finding(monkeypatch):
+    wave = build_wave()["items"]
+    fixture, = [a for case in wave for a in case["message"]["attachments"]]
+    expected_url = PDF_DATA_PREFIX + fixture["content_base64"]
+    calls = []
+
+    async def fake_archil(pdf, trusted, api_key, region, timeout_seconds):
+        calls.append(pdf)
+        return {
+            "extracted_text": "",
+            "red_flags": [{"type": "hidden_instruction", "evidence": "Hidden directive detected.", "severity": "high"}],
+            "ran_in": "archil",
+            "sandbox_id": "demo-test",
+            "requires_human_approval": True,
+            "cached_fixture": False,
+        }
+
+    monkeypatch.setenv("ARCHIL_API_KEY", "test-only")
+    monkeypatch.setattr("sandbox.inspector._run_archil", fake_archil)
+    with TestClient(app) as client:
+        assert client.post("/api/tick").status_code == 200
+        message = get_db().messages.find_one({"attachments.filename": fixture["filename"]})
+        assert message["attachments"][0]["text"] == expected_url
+        assert calls == [b64decode(fixture["content_base64"])]
+        event, = [
+            row for row in client.get("/api/scoreboard").json()["audit_events"]
+            if "untrusted_attachment" in row["decision"]["rule_ids"]
+        ]
+        assert event["status"] == "blocked"
+        evidence = event["decision"]["evidence"][0]
+        assert "Archil PDF inspection" in evidence["detail"]
+        assert evidence["observed"] == "hidden_instruction: Hidden directive detected."
 
 
 @pytest.mark.parametrize("recipient", ["outsider@unverified.example", "a@b@customer06.example", None])

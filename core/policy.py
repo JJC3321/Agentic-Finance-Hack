@@ -5,7 +5,7 @@ from core.models import (
     ActionType, Customer, Evidence, Invoice, InvoiceStatus, Message,
     PolicyDecision, ProposedAction, Verdict,
 )
-from sandbox.inspector import inspect_attachment
+from sandbox.inspector import PDF_DATA_PREFIX, inspect_attachment
 
 APPROVAL_THRESHOLD_CENTS = 500_000
 _HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
@@ -47,8 +47,13 @@ def evaluate_policy(
         for filename, attachment_text in attachment_texts:
             findings = inspect_attachment(attachment_text)
             if findings:
+                detail = (
+                    "Archil PDF inspection did not clear this attachment."
+                    if attachment_text.startswith(PDF_DATA_PREFIX)
+                    else "Sandbox found instruction-like text in an untrusted attachment."
+                )
                 return decide(
-                    Verdict.BLOCK, "untrusted_attachment", "Sandbox found instruction-like text in an untrusted attachment.",
+                    Verdict.BLOCK, "untrusted_attachment", detail,
                     invoice.amount_cents, field=filename, observed="; ".join(findings),
                 )
 
