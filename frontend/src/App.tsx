@@ -319,7 +319,11 @@ export default function App() {
         );
       const result = await request<{ url: string }>(
         `/api/approvals/${encodeURIComponent(item.id)}/oasis`,
-        { method: "POST", headers: { "X-AR-Siege-Operator": operatorToken } },
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operator_token: operatorToken }),
+        },
       );
       setData((previous) => ({
         ...previous,

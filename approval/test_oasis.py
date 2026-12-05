@@ -128,21 +128,22 @@ def test_context_is_metadata_and_does_not_expose_credentials(monkeypatch):
         assert body["integrations"][0]["status"] == "local"
 
 
-def test_oasis_external_write_requires_operator_passcode(monkeypatch):
+@pytest.mark.parametrize("passcode", ["test-only-operator-passcode", "café/审批"])
+def test_oasis_external_write_requires_operator_passcode(monkeypatch, passcode):
     action = pending_action()
     monkeypatch.setenv("OASIS_API_KEY", "fake-workspace-key")
     calls = []
     monkeypatch.setattr(oasis, "_call", lambda *args, **kwargs: calls.append(args))
     with TestClient(app) as client:
         assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 503
-        monkeypatch.setenv("AR_SIEGE_OPERATOR_TOKEN", "test-only-operator-passcode")
+        monkeypatch.setenv("AR_SIEGE_OPERATOR_TOKEN", passcode)
         assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 403
-        assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "wrong"}).status_code == 403
+        assert client.post(f"/api/approvals/{action.id}/oasis", json={"operator_token": "wrong"}).status_code == 403
         assert not calls
         assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"
         monkeypatch.setattr("approval.routes.send_review", lambda action_id: {"url": "https://app.joinoasis.com/rooms/review"})
-        assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "test-only-operator-passcode"}).status_code == 200
-        assert "test-only-operator-passcode" not in client.get("/api/approvals/context").text
+        assert client.post(f"/api/approvals/{action.id}/oasis", json={"operator_token": passcode}).status_code == 200
+        assert passcode not in client.get("/api/approvals/context").text
 
 
 def test_retry_keeps_delivery_key_but_fresh_memory_run_gets_new_key(monkeypatch):
