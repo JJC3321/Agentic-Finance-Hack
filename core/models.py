@@ -182,6 +182,29 @@ class DeliveryStatus(str, Enum):
     FAILED = "failed"
 
 
+class PublicBuyerConfirmation(Record):
+    action_id: str
+    order_id: str
+    customer_id: str
+    buyer_name: str
+    item_name: str
+    quantity: int = Field(default=1, ge=1)
+    amount_cents: int = Field(gt=0)
+    channel: NotificationChannel
+    recipient_email: str | None = None
+    recipient_phone: str | None = None
+    agent_detected: bool = False
+    agent_confidence: float = 0.0
+    agent_signals: list[str] = Field(default_factory=list)
+    subject: str
+    delivery_status: DeliveryStatus = DeliveryStatus.PREVIEW
+    delivery_detail: str = "Preview only: no outbound email/SMS transport configured."
+    status: NotificationStatus = NotificationStatus.SENT
+    created_at: datetime = Field(default_factory=now)
+    responded_at: datetime | None = None
+    responded_by: str | None = None
+
+
 class BuyerConfirmation(Record):
     token: str
     action_id: str
@@ -189,6 +212,7 @@ class BuyerConfirmation(Record):
     customer_id: str
     buyer_name: str
     item_name: str
+    quantity: int = Field(default=1, ge=1)
     amount_cents: int = Field(gt=0)
     channel: NotificationChannel
     recipient_email: str | None = None
