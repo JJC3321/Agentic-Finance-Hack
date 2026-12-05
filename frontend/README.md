@@ -1,9 +1,9 @@
-# AR Siege command center
+# CartGuard — Merchant Guardrail for Agentic Commerce
 
 A standalone React + TypeScript dashboard for the shared FastAPI audit log. The
 default view is **real backend data**, not fabricated demo results. It polls the
 scoreboard and approval queue every two seconds, shows policy evidence, and offers
-a presentation mode for a projector.
+a presentation mode for a projector. Let AI agents buy. Stop the mistakes.
 
 The integration strip labels a connected database separately from local memory,
 verified Oasis delivery separately from local human approval, and quarantined PDFs
@@ -38,6 +38,24 @@ FastAPI. The backend's initial HTML page remains available as a minimal fallback
 `npm run preview` previews static assets only; use the development server or a
 reverse proxy for live API access.
 
+## Simulate an agent checkout
+
+The checkout lab sends a structured purchase to `POST /api/checkout/test`:
+`item`, `amount`, `buyer_cap` (USD), `quantity`, `max_quantity`, `order_note`,
+and `duplicate_of_existing`. Item text is a description, not a client-side
+natural-language policy parser: use the budget and quantity fields to set buyer
+authority. Order notes are untrusted content, never authority.
+
+Presets populate a retry-loop duplicate, an over-budget cart, or a prompt-injected
+upsell note. Custom purchases use the same endpoint and real policy rules. A
+purchase above the backend's automatic-capture threshold is held for human
+confirmation. Its result links to the exact audited action or the pending
+buyer-intent review; submitting also refreshes the scoreboard and approval queue.
+The browser displays the server's verdict and evidence without deciding policy.
+
+All captures are synthetic demo records, not real payment-network charges.
+In explicit demo mode or while disconnected, custom submission is disabled.
+
 ## Deliberate demo mode
 
 Add `?demo=1` for clearly labeled simulated sample data. This mode never posts
@@ -53,20 +71,20 @@ and explains the fallback without a demo-breaking error.
 
 Set these **on the Python backend**, never in a `VITE_` variable:
 
-| Variable | Purpose |
-| --- | --- |
-| `OASIS_API_KEY` | Workspace API key from Oasis Settings → API. Required for handoff. |
-| `AR_SIEGE_OPERATOR_TOKEN` | Separate passcode for sending Oasis messages. Required when the API key is set; enter it in the review dialog. Never enter the Oasis API key in the browser. |
-| `DASHBOARD_PUBLIC_URL` | Reachable dashboard origin, used for the exact approval deep link. |
-| `OASIS_ORG_ID` | Optional; otherwise discovered through `GET /me/organization`. |
-| `OASIS_REVIEWER_USER_IDS` | Comma-separated Oasis member IDs to add to the new private review room. Without this, only the key creator has human access. Set this when the finance reviewer is someone else. Existing rooms must already include the reviewer. |
-| `OASIS_AGENT_ID` and `OASIS_ROOM_ID` | Optional existing teammate and room; the teammate must already be in the room. Otherwise both are created. |
-| `OASIS_ROOM_URL` | Optional exact browser URL of the room; defaults to the Oasis homepage rather than guessing its private routing. |
+| Variable                             | Purpose                                                                                                                                                                                                                             |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OASIS_API_KEY`                      | Workspace API key from Oasis Settings → API. Required for handoff.                                                                                                                                                                  |
+| `CARTGUARD_OPERATOR_TOKEN`           | Separate passcode for sending Oasis messages. Required when the API key is set; enter it in the review dialog. `AR_SIEGE_OPERATOR_TOKEN` remains a compatible fallback. Never enter the Oasis API key in the browser.               |
+| `DASHBOARD_PUBLIC_URL`               | Reachable dashboard origin, used for the exact approval deep link.                                                                                                                                                                  |
+| `OASIS_ORG_ID`                       | Optional; otherwise discovered through `GET /me/organization`.                                                                                                                                                                      |
+| `OASIS_REVIEWER_USER_IDS`            | Comma-separated Oasis member IDs to add to the new private review room. Without this, only the key creator has human access. Set this when the merchant reviewer is someone else. Existing rooms must already include the reviewer. |
+| `OASIS_AGENT_ID` and `OASIS_ROOM_ID` | Optional existing teammate and room; the teammate must already be in the room. Otherwise both are created.                                                                                                                          |
+| `OASIS_ROOM_URL`                     | Optional exact browser URL of the room; defaults to the Oasis homepage rather than guessing its private routing.                                                                                                                    |
 
 **Send to Oasis** creates/reuses an actual approval teammate and private room,
 then posts the policy evidence, request ID, and dashboard review link while
 mentioning the teammate. Message delivery is idempotent. The teammate explains
-the risk and asks the human to decide; it cannot authorize the action. Returned
+the purchase and asks the human to confirm buyer intent; it cannot authorize capture. Returned
 room/message IDs are persisted in `agent_state`.
 
 The public [Oasis API](https://docs.joinoasis.com/api) lists native tool approvals
@@ -84,9 +102,10 @@ the synthetic hackathon demo; do not connect this app to real financial accounts
 
 - `GET /api/scoreboard` — authoritative financial totals and audit events.
 - `GET /api/approvals` — pending actions.
-- `GET /api/approvals/context` — customer names, invoice values, action metadata,
+- `GET /api/approvals/context` — buyer names, order values, action metadata,
   integration configuration and previously sent Oasis requests.
 - `POST /api/tick` — run one agent/attacker round.
+- `POST /api/checkout/test` — evaluate and audit a custom agent purchase.
 - `POST /api/approvals/{id}` with `{approved, reviewer}` — human decision.
 - `POST /api/approvals/{id}/oasis` — real teammate handoff, or a safe 503 error.
 

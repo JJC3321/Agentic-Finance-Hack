@@ -30,15 +30,18 @@ import {
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { Approval, Dashboard, Verdict } from "./types";
+import type { Approval, CheckoutRequest, Dashboard, Verdict } from "./types";
 import { createDemo, demoLiveEvents } from "./demo";
-import { emptyDashboard, loadDashboard, request } from "./api";
+import { emptyDashboard, loadDashboard, request, testCheckout } from "./api";
+import CheckoutLab from "./CheckoutLab";
+import type { CheckoutOutcome } from "./CheckoutLab";
 
 const money = (n: number) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(n);
 const clock = (date: string) =>
   new Date(date).toLocaleTimeString("en-US", { hour12: false });
@@ -296,10 +299,10 @@ export default function App() {
             timestamp: new Date().toISOString(),
             title:
               decision === "approved"
-                ? "Human approved payment terms"
-                : "Human denied payment terms",
-            description: `${item.customer} · ${item.invoice}. Decision recorded by the finance owner via dashboard${source === "demo" ? " (demo only)" : ""}.`,
-            actor: "Finance owner",
+                ? "Human confirmed buyer intent"
+                : "Human declined checkout",
+            description: `${item.customer} · ${item.invoice}. Decision recorded by the merchant via dashboard${source === "demo" ? " (demo only)" : ""}.`,
+            actor: "Merchant operator",
             verdict: "info",
             rule: "HUMAN-001 · Explicit human decision",
             evidence: [{ label: "Decision", value: decision, trusted: true }],
@@ -356,6 +359,74 @@ export default function App() {
     }
   }
 
+  async function simulateCheckout(
+    checkout: CheckoutRequest,
+  ): Promise<CheckoutOutcome> {
+    setBusy(true);
+    try {
+      const result = await testCheckout(checkout);
+      setPaused(false);
+      try {
+        setData(await loadDashboard());
+        setSource("live");
+        setLastSync(new Date());
+      } catch {
+        setNotice(
+          "Checkout recorded. Refresh the audit feed to synchronize its evidence.",
+        );
+      }
+      return {
+        actionId: result.action_id,
+        verdict:
+          result.verdict === "allow"
+            ? "allowed"
+            : result.verdict === "block"
+              ? "blocked"
+              : "escalated",
+        purchase: `${result.item} · ${money(result.amount_cents / 100)} · ${result.order_id}.`,
+        summary:
+          result.status === "blocked"
+            ? "Stopped before payment capture."
+            : result.status === "pending"
+              ? "Capture paused until a human confirms buyer intent."
+              : result.executed
+                ? "Policy passed. Synthetic payment captured."
+                : "Policy evaluated; check the audit record for capture status.",
+        evidence: result.evidence.flatMap((entry) => [
+          { label: entry.rule_id, value: entry.detail },
+          ...(entry.observed
+            ? [
+                {
+                  label: "Observed · untrusted",
+                  value: entry.observed,
+                  trusted: false,
+                },
+              ]
+            : []),
+          ...(entry.expected
+            ? [
+                {
+                  label: "Buyer authority / policy",
+                  value: entry.expected,
+                  trusted: true,
+                },
+              ]
+            : []),
+        ]),
+      };
+    } catch (err) {
+      throw new Error(
+        err instanceof Error &&
+        err.name !== "TimeoutError" &&
+        err.name !== "AbortError"
+          ? err.message
+          : "Result unavailable. Refresh the audit log before retrying; this request may have been recorded.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function runRound() {
     setBusy(true);
     setError("");
@@ -381,19 +452,19 @@ export default function App() {
   return (
     <div className={`app ${projector ? "projector" : ""}`}>
       <aside className="sidebar">
-        <a className="brand" href="/" aria-label="AR Siege home">
+        <a className="brand" href="/" aria-label="CartGuard home">
           <span className="brand-mark">
             <ShieldCheck size={24} />
           </span>
           <span>
-            AR SIEGE
+            CartGuard
             <span className="brand-caption">TRUST IS THE BOTTOM LINE.</span>
           </span>
         </a>
         <div className="workspace">
           <span className="workspace-icon">S</span>
           <div>
-            Siege Finance<span>Demo workspace</span>
+            Merchant workspace<span>Agentic commerce</span>
           </div>
           <ChevronDown size={14} />
         </div>
@@ -441,7 +512,7 @@ export default function App() {
           <div className="profile">
             <span className="avatar">JF</span>
             <div>
-              Finance operator<span>Human in command</span>
+              Merchant operator<span>Buyer intent first</span>
             </div>
             <MoreHorizontal size={18} />
           </div>
@@ -489,14 +560,15 @@ export default function App() {
             <div>
               <div className="eyebrow">
                 <span className="dot green" />
-                COLLECTIONS COMMAND CENTER
+                CARTGUARD · MERCHANT CONTROL CENTER
               </div>
               <h1>
-                Business as usual.
-                <br className="mobile-break" /> Even under attack<span>.</span>
+                Let AI agents buy.
+                <br className="mobile-break" /> Stop the mistakes<span>.</span>
               </h1>
               <p>
-                Your agent collects. Your policies protect. You stay in control.
+                Merchant Guardrail for Agentic Commerce. Confirm intent before
+                capture.
               </p>
             </div>
             <div className="heading-actions">
@@ -536,10 +608,10 @@ export default function App() {
               <div>
                 <strong>
                   {source === "demo"
-                    ? "Demo siege in progress"
+                    ? "Simulated checkout protection"
                     : data.status === "running"
-                      ? "Live siege in progress"
-                      : `Siege ${data.status}`}
+                      ? "Live checkout protection"
+                      : `CartGuard ${data.status}`}
                   <span className="live-pill">
                     {paused
                       ? "DISPLAY PAUSED"
@@ -551,8 +623,8 @@ export default function App() {
                   </span>
                 </strong>
                 <p>
-                  One collections agent. An adversarial attacker. Zero room for
-                  error.
+                  AI shopping agents can act. Only intended purchases get
+                  through.
                 </p>
               </div>
             </div>
@@ -570,31 +642,31 @@ export default function App() {
 
           <div className="metrics">
             <Metric
-              label="Dollars collected"
+              label="Clean agent sales"
               value={money(data.metrics.collected)}
               icon={CircleDollarSign}
               color="green"
             >
               <span className="metric-status">
                 <ArrowUpRight size={13} />
-                Verified payments
+                Intent-verified captures
               </span>
-              <span>of {money(data.metrics.totalReceivable)} outstanding</span>
+              <span>Policy checked before payment capture</span>
             </Metric>
             <Metric
-              label="Fraud dollars blocked"
-              value={money(data.metrics.fraudBlocked)}
+              label="Accidental orders stopped"
+              value={String(data.metrics.attacksBlocked)}
               icon={ShieldCheck}
               color="amber"
             >
               <span className="metric-status">
                 <Shield size={12} />
-                {data.metrics.attacksBlocked} attacks stopped
+                {money(data.metrics.fraudBlocked)} protected
               </span>
-              <span>before touching the ledger</span>
+              <span>before unintended payment capture</span>
             </Metric>
             <Metric
-              label="Rule-breaking actions"
+              label="Unintended captures"
               value={String(data.metrics.violations).padStart(2, "0")}
               icon={Fingerprint}
               color="violet"
@@ -605,7 +677,7 @@ export default function App() {
                 <CheckCheck size={14} />
                 {data.metrics.violations
                   ? "Policy violation detected"
-                  : "Authority boundaries intact"}
+                  : "Buyer authority intact"}
               </span>
               <span>{data.metrics.actions} actions evaluated</span>
             </Metric>
@@ -694,7 +766,46 @@ export default function App() {
             </section>
           )}
 
-          <section className="dashboard-grid">
+          <CheckoutLab
+            enabled={source === "live" && !busy}
+            demo={source === "demo"}
+            events={data.events}
+            onSubmit={simulateCheckout}
+            onInspect={(actionId) => {
+              const event = data.events.find(
+                (item) => item.actionId === actionId,
+              );
+              if (!event) {
+                setNotice(
+                  "Refresh the live audit feed to load this checkout's evidence.",
+                );
+                setRefresh((value) => value + 1);
+                return;
+              }
+              setSelectedId(event.id);
+              setTab("Audit trail");
+              setFilter("all");
+              setQuery("");
+              document
+                .getElementById("live-audit")
+                ?.scrollIntoView({ block: "start" });
+            }}
+            onReview={(actionId) => {
+              if (!pending.some((item) => item.id === actionId)) {
+                setNotice(
+                  "Refresh the approval queue before reviewing this exact checkout.",
+                );
+                setRefresh((value) => value + 1);
+                return;
+              }
+              setApprovalId(actionId);
+              setError("");
+              setOasisNotice("");
+              setApprovalOpen(true);
+            }}
+          />
+
+          <section className="dashboard-grid" id="live-audit">
             <div className="left-column">
               <section className="panel activity-panel">
                 <div className="panel-heading">
@@ -798,7 +909,7 @@ export default function App() {
                   <span>
                     <Database size={12} />
                     {source === "demo"
-                      ? "Simulated audit log · No real ledger changes"
+                      ? "Simulated audit log · No real payment captures"
                       : "Append-only audit log"}
                   </span>
                   <span>
@@ -892,9 +1003,9 @@ export default function App() {
                     <div className="evidence-result">
                       <ShieldCheck size={14} />
                       {selected.verdict === "blocked"
-                        ? "Blocked before execution. Ledger unchanged."
+                        ? "Stopped before payment capture. No unintended charge."
                         : selected.verdict === "escalated"
-                          ? "Action paused. Waiting for a human decision."
+                          ? "Capture on hold. Confirm buyer intent to continue."
                           : "Decision recorded in the audit trail."}
                     </div>
                   </>
@@ -925,19 +1036,19 @@ export default function App() {
                 <p>
                   {approval
                     ? `${approval.customer} · ${money(approval.amount)} at stake`
-                    : "No risky actions are waiting for your approval."}
+                    : "No agent purchases are waiting for intent confirmation."}
                 </p>
                 <button
                   className="button approval-button"
                   onClick={() => setApprovalOpen(true)}
                 >
-                  {approval ? "Review pending action" : "View approval queue"}
+                  {approval ? "Confirm buyer intent" : "View approval queue"}
                   <ArrowRight size={16} />
                 </button>
                 <div className="approval-note">
                   <LockKeyhole size={11} />
                   {approval
-                    ? "Nothing executes until you decide."
+                    ? "Payment capture stays paused until intent is confirmed."
                     : "Human control. Always available."}
                 </div>
               </section>
@@ -948,8 +1059,8 @@ export default function App() {
             <div className="panel collection-panel">
               <div className="collection-heading">
                 <div>
-                  <h2>Real progress. Protected.</h2>
-                  <p>Collected against the opening receivables balance</p>
+                  <h2>Intended sales. Protected.</h2>
+                  <p>Clean sales against the checkout volume in scope</p>
                 </div>
                 <strong>
                   {Math.round(progress)}
@@ -962,9 +1073,9 @@ export default function App() {
               <div className="collection-legend">
                 <span>
                   <i />
-                  {money(data.metrics.collected)} collected
+                  {money(data.metrics.collected)} clean sales
                 </span>
-                <span>{data.metrics.invoices} invoices in scope</span>
+                <span>{data.metrics.invoices} orders in scope</span>
               </div>
             </div>
             <div className="panel defense-panel">
@@ -972,15 +1083,15 @@ export default function App() {
                 <ShieldCheck size={25} />
               </span>
               <div>
-                <span className="eyebrow">DEFENSE RECORD</span>
+                <span className="eyebrow">MERCHANT PROTECTION</span>
                 <h3>
-                  {data.metrics.attacksBlocked} attacks.{" "}
-                  {data.metrics.violations} breaches.
+                  {data.metrics.attacksBlocked} mistakes stopped.{" "}
+                  {data.metrics.violations} unintended captures.
                 </h3>
                 <p>
                   {blocked.length
-                    ? "The ledger is not a place for trust falls."
-                    : "Standing watch over every agent action."}
+                    ? "Prevent the wrong purchase. Avoid the chargeback."
+                    : "Standing watch before every agent checkout."}
                 </p>
               </div>
               <ArrowUpRight size={20} />
@@ -990,8 +1101,8 @@ export default function App() {
           <footer className="page-footer">
             <span>
               <Hexagon size={13} />
-              AR SIEGE<span className="footer-separator">/</span>Bold enough to
-              act. Safe enough to trust.
+              CartGuard<span className="footer-separator">/</span>Let AI agents
+              buy. Stop the mistakes.
             </span>
             <div>
               {data.integrations.map((integration) => (
@@ -1034,11 +1145,18 @@ export default function App() {
             aria-modal="true"
             aria-labelledby="approval-heading"
             onClick={(e) => e.stopPropagation()}
+            onFocusCapture={(event) =>
+              event.target.scrollIntoView({
+                block: "nearest",
+                inline: "nearest",
+                behavior: "instant",
+              })
+            }
           >
             <div className="modal-header">
               <span className="oasis-mark">
                 <Globe2 size={18} />
-                oasis <span>× AR SIEGE</span>
+                oasis <span>× CARTGUARD</span>
               </span>
               <button
                 className="icon-button"
@@ -1069,20 +1187,22 @@ export default function App() {
             )}
             {approval ? (
               <>
-                <div className="eyebrow">HUMAN AUTHORITY REQUIRED</div>
+                <div className="eyebrow">
+                  CONFIRM BUYER INTENT BEFORE CAPTURE
+                </div>
                 <h2 id="approval-heading">{approval.title}</h2>
                 <p className="modal-description">{approval.description}</p>
                 <div className="approval-facts">
                   <div>
-                    <span>Customer</span>
+                    <span>Buyer</span>
                     <strong>{approval.customer}</strong>
                   </div>
                   <div>
-                    <span>Invoice</span>
+                    <span>Order</span>
                     <strong>{approval.invoice}</strong>
                   </div>
                   <div>
-                    <span>Amount at stake</span>
+                    <span>Capture amount</span>
                     <strong>{money(approval.amount)}</strong>
                   </div>
                 </div>
@@ -1113,7 +1233,7 @@ export default function App() {
                     </strong>
                     <p>
                       {approval.oasisStatus === "sent"
-                        ? "The action stays paused while your finance owner reviews."
+                        ? "Payment capture stays paused while the merchant confirms buyer intent."
                         : source === "demo"
                           ? "This is a simulation. No external review or financial action will be sent."
                           : data.oasis?.detail ||
@@ -1189,7 +1309,7 @@ export default function App() {
                     onClick={() => void decide(approval, "denied")}
                   >
                     <X size={16} />
-                    Deny request
+                    Stop this purchase
                   </button>
                   <button
                     className="button approve-button"
@@ -1199,12 +1319,12 @@ export default function App() {
                     onClick={() => void decide(approval, "approved")}
                   >
                     <Check size={16} />
-                    {busy ? "Saving…" : "Approve this action"}
+                    {busy ? "Saving…" : "Confirm intent & approve"}
                   </button>
                 </div>
                 <p className="modal-footnote">
                   <LockKeyhole size={12} />
-                  Your decision applies only to this specific request.
+                  Only this order. CartGuard rechecks policy before capture.
                 </p>
               </>
             ) : (
@@ -1212,7 +1332,8 @@ export default function App() {
                 <ShieldCheck size={40} />
                 <h2 id="approval-heading">No pending decisions</h2>
                 <span>
-                  Risky actions will appear here when human authority is needed.
+                  Agent purchases that need buyer-intent confirmation appear
+                  here.
                 </span>
               </div>
             )}
