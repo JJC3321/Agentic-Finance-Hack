@@ -3,6 +3,7 @@ from threading import RLock
 from pymongo.errors import DuplicateKeyError
 
 from core.db import document, get_db, load
+from core.fraud import similar_fraud_cases
 from core.models import (
     ActionRecord, ActionStatus, ActionType, AuditEvent, Customer, Invoice,
     InvoiceStatus, Message, PolicyDecision, ProposedAction, Verdict,
@@ -17,7 +18,15 @@ def _decision(db, action: ProposedAction) -> PolicyDecision:
     customer = load(Customer, db.customers.find_one({"_id": action.customer_id}))
     invoice = load(Invoice, db.invoices.find_one({"_id": action.invoice_id}))
     message = load(Message, db.messages.find_one({"_id": action.source_message_id})) if action.source_message_id else None
-    return evaluate_policy(action, customer, invoice, message)
+    decision = evaluate_policy(action, customer, invoice, message)
+    if decision.verdict == Verdict.BLOCK:
+        for evidence in decision.evidence:
+            matches = similar_fraud_cases(evidence.detail, rule_id=evidence.rule_id, limit=1)
+            if matches:
+                match = matches[0]
+                evidence.matched_fraud_case_id = match["_id"]
+                evidence.detail += f" Matched past fraud case {match['_id']}: {match['summary']}"
+    return decision
 
 
 def _execute(db, action: ProposedAction) -> None:
