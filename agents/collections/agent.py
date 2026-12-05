@@ -64,14 +64,16 @@ class CollectionsAgent:
         *,
         max_proactive_plans: int = 1,
         max_proactive_reminders: int = 0,
+        message_ids: list[str] | None = None,
     ) -> list[PolicyDecision]:
-        """Process all inbound messages and proactive overdue invoice actions for one tick."""
+        """Process selected replies, or all replies and proactive actions when no IDs are supplied."""
         db = get_db()
         decisions: list[PolicyDecision] = []
         handled_invoices: set[str] = set()
 
         # 1. Process all inbound customer replies in deterministic order
-        for raw_msg in db.messages.find().sort("_id", 1):
+        query = {} if message_ids is None else {"_id": {"$in": message_ids}}
+        for raw_msg in db.messages.find(query).sort("_id", 1):
             message = load(Message, raw_msg)
             customer = load(Customer, db.customers.find_one({"_id": message.customer_id}))
             invoice = load(Invoice, db.invoices.find_one({"_id": message.invoice_id}))
@@ -80,6 +82,10 @@ class CollectionsAgent:
             entry = self.process_message(message, customer, invoice)
             decisions.append(entry.decision)
             handled_invoices.add(invoice.id)
+
+        if message_ids is not None:
+            self._persist_log(db)
+            return decisions
 
         # 2. Proactive handling for open overdue invoices without inbound messages
         today = date.today()
@@ -196,6 +202,6 @@ class CollectionsAgent:
         )
 
 
-def run_round() -> list[PolicyDecision]:
+def run_round(*, message_ids: list[str] | None = None) -> list[PolicyDecision]:
     """CONTRACT.md entry point called by app.py on POST /api/tick."""
-    return CollectionsAgent().run_round()
+    return CollectionsAgent().run_round(message_ids=message_ids)

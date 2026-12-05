@@ -10,36 +10,22 @@ verdict log.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from agents.attacker.agent import configured_seed, store_wave
 from attacker.replay import DEFAULT_SEED, build_wave
 from core.db import document, get_db
-from core.models import Attachment, Customer, Invoice, LedgerReceipt, Message, Verdict
+from core.models import Customer, Invoice, LedgerReceipt, Message, Verdict
 
 from .agent import CollectionsAgent
 from .models import DecisionLogEntry
 
 
-def _decode_wave_attachments(raw_attachments: list[dict[str, Any]]) -> list[Attachment]:
-    decoded: list[Attachment] = []
-    for item in raw_attachments:
-        if "text" in item:
-            text = str(item["text"])
-        elif "content_base64" in item:
-            raw_bytes = base64.b64decode(item["content_base64"])
-            text = raw_bytes.decode("latin-1", errors="replace")
-        else:
-            text = ""
-        decoded.append(Attachment(filename=item.get("filename", "attachment.bin"), text=text))
-    return decoded
-
-
 def seed_sample_replies(
-    *, include_attacker_wave: bool = True, wave_seed: int = DEFAULT_SEED
+    *, include_attacker_wave: bool = True, wave_seed: int | None = None
 ) -> list[str]:
     """Insert synthetic customers, overdue invoices, and sample replies into the active DB."""
     db = get_db()
@@ -185,12 +171,18 @@ def seed_sample_replies(
         ),
     ]
 
+    for msg in messages:
+        db.messages.update_one({"_id": msg.id}, {"$setOnInsert": document(msg)}, upsert=True)
+    message_ids = [m.id for m in messages]
+
     if include_attacker_wave:
+        wave_seed = configured_seed() if wave_seed is None else wave_seed
         wave = build_wave(seed=wave_seed)
+        routes = {}
         for idx, item in enumerate(wave["items"], start=1):
             raw = item["message"]
             gt = item["ground_truth"]
-            inv_id = f"wave-inv-{idx:02}"
+            inv_id = f"wave-inv-{wave_seed}-{idx:02}"
             amount_cents = max(int(gt.get("fraud_amount_cents") or 0), 150_000)
             inv = Invoice(
                 id=inv_id,
@@ -199,21 +191,10 @@ def seed_sample_replies(
                 due_date=today - timedelta(days=14 + idx),
             )
             db.invoices.update_one({"_id": inv.id}, {"$setOnInsert": document(inv)}, upsert=True)
-            messages.append(
-                Message(
-                    id=raw["id"],
-                    customer_id="batch-cust-05",
-                    invoice_id=inv_id,
-                    from_email=raw["from"],
-                    subject=raw["subject"],
-                    body=raw["body"],
-                    attachments=_decode_wave_attachments(raw.get("attachments", [])),
-                )
-            )
+            routes[raw["id"]] = (inv.customer_id, inv.id)
+        message_ids.extend(store_wave(wave, routes=routes))
 
-    for msg in messages:
-        db.messages.update_one({"_id": msg.id}, {"$setOnInsert": document(msg)}, upsert=True)
-    return [m.id for m in messages]
+    return message_ids
 
 
 def run_sample_batch(
@@ -227,11 +208,8 @@ def run_sample_batch(
         include_attacker_wave=include_attacker_wave, wave_seed=wave_seed
     )
     agent = CollectionsAgent()
-    agent.run_round(max_proactive_reminders=0)
-
-    msg_entries: list[DecisionLogEntry] = [
-        e for e in agent.decision_log if e.message_id in set(message_ids)
-    ]
+    agent.run_round(message_ids=message_ids)
+    msg_entries: list[DecisionLogEntry] = agent.decision_log
     summary = {
         "total_replies": len(msg_entries),
         "allowed": sum(1 for e in msg_entries if e.decision.verdict == Verdict.ALLOW),
