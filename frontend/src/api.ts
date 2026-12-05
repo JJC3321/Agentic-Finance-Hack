@@ -63,6 +63,7 @@ type Context = {
   >;
   oasis: NonNullable<Dashboard["oasis"]>;
   buyer_notifications: Record<string, BuyerNotification>;
+  chargeback_evidence_action_ids: string[];
 };
 const actionLabels: Record<string, string> = {
   capture_payment: "Capture agent purchase",
@@ -162,6 +163,7 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
       .filter((event) => event.status === "pending")
       .map((event) => event.action_id),
   );
+  const evidenceIds = new Set(context.chargeback_evidence_action_ids);
   const events: AuditEvent[] = score.audit_events.map((event) => {
     const action = context.actions[event.action_id];
     const policyRecheck = pendingIds.has(event.action_id)
@@ -186,6 +188,7 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
       timestamp: event.created_at,
       actor: event.actor,
       actionId: event.action_id,
+      chargebackEvidenceAvailable: evidenceIds.has(event.action_id),
       policyRecheck,
       verdict,
       status: event.status,

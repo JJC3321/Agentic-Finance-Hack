@@ -77,6 +77,7 @@ export default function CustomerConfirmation({ token }: { token: string }) {
   const [record, setRecord] = useState<BuyerConfirmation | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [consent, setConsent] = useState(false);
   const [error, setError] = useState("");
   const [policyBlocked, setPolicyBlocked] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -99,6 +100,7 @@ export default function CustomerConfirmation({ token }: { token: string }) {
     const controller = new AbortController();
     setLoading(true);
     setError("");
+    setConsent(false);
     request<BuyerConfirmation>(
       `/api/confirmations/${encodeURIComponent(token)}`,
       { signal: controller.signal },
@@ -119,13 +121,19 @@ export default function CustomerConfirmation({ token }: { token: string }) {
   }, [token, demo, attempt]);
 
   async function decide(approved: boolean) {
-    if (demo || busy || !record || record.status !== "sent") return;
+    if (demo || busy || !record || record.status !== "sent" || (approved && !consent)) return;
     setBusy(true);
     setError("");
     try {
       const result = await request<DecisionResult>(
         `/api/confirmations/${encodeURIComponent(token)}/${approved ? "confirm" : "deny"}`,
-        { method: "POST" },
+        approved
+          ? {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ consent }),
+            }
+          : { method: "POST" },
       );
       setRecord(result.confirmation);
       setPolicyBlocked(approved && result.action.status === "blocked");
@@ -205,6 +213,7 @@ export default function CustomerConfirmation({ token }: { token: string }) {
             <div className="customer-purchase">
               <span>YOUR CHECKOUT</span>
               <h2>{record.item_name}</h2>
+              <p>Merchant: {record.merchant_name}</p>
               <p>Quantity: {record.quantity ?? "Not provided"}</p>
               <strong>{money(record.amount_cents)}</strong>
               <p>{record.order_id}</p>
@@ -216,24 +225,35 @@ export default function CustomerConfirmation({ token }: { token: string }) {
               </div>
             </dl>
             {pending && (
-              <div className="customer-decisions">
-                <button
-                  className="button approve-button"
-                  disabled={busy || demo}
-                  onClick={() => void decide(true)}
-                >
-                  <Check size={19} />
-                  {busy ? "Saving your decision…" : "Yes, I want this purchase"}
-                </button>
-                <button
-                  className="button deny-button"
-                  disabled={busy || demo}
-                  onClick={() => void decide(false)}
-                >
-                  <X size={19} />
-                  No, stop this purchase
-                </button>
-              </div>
+              <>
+                <label className="customer-consent">
+                  <input
+                    type="checkbox"
+                    checked={consent}
+                    disabled={busy || demo}
+                    onChange={(event) => setConsent(event.target.checked)}
+                  />
+                  <span>{record.consent_statement}</span>
+                </label>
+                <div className="customer-decisions">
+                  <button
+                    className="button approve-button"
+                    disabled={busy || demo || !consent}
+                    onClick={() => void decide(true)}
+                  >
+                    <Check size={19} />
+                    {busy ? "Saving your decision…" : "Yes, I want this purchase"}
+                  </button>
+                  <button
+                    className="button deny-button"
+                    disabled={busy || demo}
+                    onClick={() => void decide(false)}
+                  >
+                    <X size={19} />
+                    No, stop this purchase
+                  </button>
+                </div>
+              </>
             )}
             <p className="customer-assurance">
               <ShieldCheck size={16} />

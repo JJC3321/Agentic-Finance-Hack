@@ -124,9 +124,17 @@ cd frontend && npm run build
 | `POST /api/approvals/{action_id}/oasis` | Hand off a pending review to an Oasis teammate room (when configured). |
 | `GET /api/confirmations` | List merchant-safe buyer confirmation summaries (tokens redacted). |
 | `GET /api/confirmations/{token}` | Fetch a single buyer confirmation request by its one-time token. |
-| `POST /api/confirmations/{token}/confirm` | Confirm a held purchase as the buyer and trigger policy recheck + capture. |
+| `POST /api/confirmations/{token}/confirm` | Submit `{"consent": true}` to sign the buyer's consent and trigger policy recheck before capture. |
 | `POST /api/confirmations/{token}/deny` | Deny a held purchase as the buyer. |
-| `POST /api/confirmations/{token}/respond` | Submit `{approved, channel}` for a buyer confirmation token. |
+| `POST /api/confirmations/{token}/respond` | Submit `{approved, consent, channel}` (`channel` is optional; approval requires `consent: true`). |
+| `GET /api/chargeback-evidence/{action_id}` | Download a JSON packet containing the signed consent, confirmation-link evidence, agent detection, and final policy decision. |
+| `GET /api/chargeback-evidence/{action_id}/verify` | Recompute the stored receipt's SHA-256 digest and return `{"valid": true}` if it matches. |
+
+The receipt hash covers the UTF-8 JSON payload, with sorted keys, ASCII escapes, and no separator whitespace. It detects changes relative to the recorded digest; it isn't an independent digital signature or proof of a cardholder's identity. CartGuard records which confirmation link was used; it does not issue a separate verification code. The receipt supports dispute review but does not guarantee enforceability or a favorable chargeback outcome.
+
+The receipt's `ip_address` is the direct connection peer, which may be a proxy. Any `X-Forwarded-For` value is stored separately as unverified `forwarded_for`. If starting Uvicorn directly, pass `--no-proxy-headers`, as the included launchers do.
+
+Set `CARTGUARD_MERCHANT_NAME` to the name buyers should see in their consent (default: CartGuard). For MongoDB or non-preview delivery, export requires a `CARTGUARD_OPERATOR_TOKEN` (or `AR_SIEGE_OPERATOR_TOKEN`) and serves the packet via HTTP Basic auth (any username; token as password). Use HTTPS and share packets only with authorized parties; they contain buyer and device information.
 
 ## Optional Configuration
 

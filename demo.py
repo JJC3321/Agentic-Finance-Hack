@@ -40,7 +40,7 @@ def main() -> None:
         print(f"Fresh Atlas demo database: {database}", flush=True)
         seed()
         print(f"Atlas vector index requested: {ensure_vector_index()} (Atlas builds it asynchronously).", flush=True)
-    config = uvicorn.Config("app:app", host=args.host, port=args.port)
+    config = uvicorn.Config("app:app", host=args.host, port=args.port, proxy_headers=False)
     DemoServer(config).run()
 
 

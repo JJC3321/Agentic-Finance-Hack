@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from core.actions import resolve_action
+from core.chargeback import consent_statement, sign_receipt
 from core.db import document, get_db, load
 from core.models import (
     ActionStatus,
@@ -117,12 +118,13 @@ def _deliver_notification(
     recipient_phone: str | None,
     subject: str,
     body: str,
+    sms_body: str | None = None,
 ) -> tuple[DeliveryStatus, str]:
     results: list[tuple[DeliveryStatus, str]] = []
     if channel in {NotificationChannel.EMAIL, NotificationChannel.BOTH} and recipient_email:
         results.append(_send_email_transport(recipient_email, subject, body))
     if channel in {NotificationChannel.SMS, NotificationChannel.BOTH} and recipient_phone:
-        results.append(_send_sms_transport(recipient_phone, body))
+        results.append(_send_sms_transport(recipient_phone, sms_body or body))
     if not results:
         return DeliveryStatus.PREVIEW, "Preview only: no recipient contact or outbound transport configured."
     statuses = {st for st, _ in results}
@@ -156,7 +158,12 @@ def _hydrate_quantity(row: dict) -> dict:
 def _load_confirmation(row: dict | None) -> BuyerConfirmation | None:
     if row is None:
         return None
-    return load(BuyerConfirmation, _hydrate_quantity(row))
+    data = _hydrate_quantity(row).copy()
+    data.pop("sms_token", None)
+    conf = load(BuyerConfirmation, data)
+    if not conf.consent_statement:
+        conf.consent_statement = consent_statement(conf)
+    return conf
 
 
 def public_confirmation(notification: BuyerConfirmation | dict) -> PublicBuyerConfirmation:
@@ -213,6 +220,7 @@ def send_buyer_confirmation(
     phone = recipient_phone.strip() if recipient_phone and recipient_phone.strip() else None
     channel = _choose_channel(notify_channel, email, phone)
     token = f"cg-{secrets.token_urlsafe(12)}"
+    sms_token = f"cg-{secrets.token_urlsafe(12)}" if channel == NotificationChannel.BOTH else None
     amount_str = f"${amount_cents / 100:,.2f}"
     signals = list(agent_signals or [])
 
@@ -240,7 +248,10 @@ def send_buyer_confirmation(
             f"confirmation before payment capture. Review and confirm or deny: {confirmation_url}"
         )
 
-    delivery_status, delivery_detail = _deliver_notification(channel, email, phone, subject, message)
+    delivery_status, delivery_detail = _deliver_notification(
+        channel, email, phone, subject, message,
+        sms_body=message.replace(token, sms_token) if sms_token else None,
+    )
 
     record = BuyerConfirmation(
         id=f"notif-{action_id}",
@@ -249,6 +260,7 @@ def send_buyer_confirmation(
         order_id=order_id,
         customer_id=customer_id,
         buyer_name=buyer_name,
+        merchant_name=os.getenv("CARTGUARD_MERCHANT_NAME", "").strip() or "CartGuard",
         item_name=item_name,
         quantity=quantity,
         amount_cents=amount_cents,
@@ -268,7 +280,11 @@ def send_buyer_confirmation(
         delivery_status=delivery_status,
         delivery_detail=delivery_detail,
     )
-    db.buyer_notifications.insert_one(document(record))
+    record.consent_statement = consent_statement(record)
+    row = document(record)
+    if sms_token:
+        row["sms_token"] = sms_token
+    db.buyer_notifications.insert_one(row)
     return record
 
 
@@ -280,30 +296,58 @@ def list_confirmations(*, status: str | None = None) -> list[PublicBuyerConfirma
 
 
 def get_confirmation(token: str) -> BuyerConfirmation | None:
-    row = get_db().buyer_notifications.find_one({"token": token})
-    return _load_confirmation(row)
+    row = _find_confirmation(token)
+    conf = _load_confirmation(row)
+    if conf and conf.token != token:
+        for field in ("message", "confirmation_url", "confirm_url", "deny_url", "confirm_api_url", "deny_api_url"):
+            setattr(conf, field, getattr(conf, field).replace(conf.token, token))
+        conf.token = token
+    return conf
 
 
-def respond_to_confirmation(token: str, *, approved: bool, channel: str | None = None) -> dict:
+def _find_confirmation(token: str) -> dict | None:
+    return get_db().buyer_notifications.find_one({"$or": [{"token": token}, {"sms_token": token}]})
+
+
+def respond_to_confirmation(token: str, *, approved: bool, consent: bool = False,
+                            channel: str | None = None, ip_address: str | None = None,
+                            user_agent: str | None = None, forwarded_for: str | None = None) -> dict:
     db = get_db()
-    row = db.buyer_notifications.find_one({"token": token})
+    row = _find_confirmation(token)
     if row is None:
         raise KeyError(token)
     conf = _load_confirmation(row)
     if conf.status != NotificationStatus.SENT:
         raise ValueError(f"Confirmation already {conf.status.value}.")
+    if approved and consent is not True:
+        raise ValueError("Electronic signature consent is required to confirm this purchase.")
 
-    delivery = channel or conf.channel.value
+    # New dual-channel notifications have a distinct link per channel; old shared links cannot establish one.
+    delivery = ("sms" if token == row["sms_token"] else "email") if row.get("sms_token") else conf.channel.value
+    if channel is not None and channel != delivery:
+        raise ValueError("The supplied channel does not match this confirmation link.")
     contact = conf.recipient_phone if delivery == "sms" else (conf.recipient_email or conf.recipient_phone or conf.buyer_name)
     reviewer = f"customer:{delivery}:{contact}"
-    action_record = resolve_action(conf.action_id, approved=approved, reviewer=reviewer)
+    responded_at = now()
+    action_record = resolve_action(
+        conf.action_id, approved=approved, reviewer=reviewer,
+        signed_receipt=sign_receipt(
+            conf, channel=delivery, timestamp=responded_at.isoformat().replace("+00:00", "Z"),
+            ip_address=ip_address, user_agent=user_agent, forwarded_for=forwarded_for,
+        ) if approved else None,
+        agent_detection={
+            "agent_detected": conf.agent_detected,
+            "agent_confidence": conf.agent_confidence,
+            "agent_signals": conf.agent_signals,
+        },
+        delivery_status=conf.delivery_status.value,
+    )
 
     new_status = (
         NotificationStatus.CONFIRMED
         if approved and action_record.status == ActionStatus.EXECUTED
         else NotificationStatus.DENIED
     )
-    responded_at = now()
     db.buyer_notifications.update_one(
         {"_id": conf.id},
         {"$set": {
@@ -312,5 +356,5 @@ def respond_to_confirmation(token: str, *, approved: bool, channel: str | None =
             "responded_by": reviewer,
         }},
     )
-    updated = _load_confirmation(db.buyer_notifications.find_one({"_id": conf.id}))
+    updated = get_confirmation(token)
     return {"confirmation": updated, "action": action_record}

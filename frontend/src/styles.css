@@ -242,6 +242,21 @@
   margin: 0;
   font-weight: 600;
 }
+.customer-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 16px;
+  color: #354638;
+  font-size: 13px;
+  line-height: 1.55;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.customer-consent input {
+  margin-top: 3px;
+  accent-color: #31543d;
+}
 .customer-decisions {
   display: grid;
   gap: 10px;
@@ -1329,6 +1344,12 @@ main {
   background: #f9fbf5;
   border-top: 1px solid #edf1e5;
   color: #92a57e;
+}
+.button.chargeback-download {
+  display: flex;
+  margin: 12px 19px;
+  text-decoration: none;
+  white-space: normal;
 }
 .approval-card {
   padding: 18px 19px 14px;

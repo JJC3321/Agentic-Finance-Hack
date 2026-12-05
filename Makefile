@@ -13,7 +13,7 @@ $(VENV)/.ready: requirements.txt
 	touch $@
 
 run: setup
-	$(VENV)/bin/python -m uvicorn app:app --host $(HOST) --port $(PORT)
+	$(VENV)/bin/python -m uvicorn app:app --host $(HOST) --port $(PORT) --no-proxy-headers
 
 $(VENV)/.sandbox-ready: $(VENV)/.ready sandbox/requirements.txt
 	$(VENV)/bin/python -m pip install -r sandbox/requirements.txt

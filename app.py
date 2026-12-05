@@ -1,15 +1,19 @@
 from contextlib import asynccontextmanager
+from hmac import compare_digest
+import os
 from pathlib import Path
 
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from approval.routes import router as approval_router
 from core.cartguard import checkout_pdf_urls, evaluate_custom_checkout, run_checkout_round
+from core.chargeback import verify_receipt
 from core.db import get_db, load
 from core.models import ActionStatus, ActionType, AuditEvent, BuyerConfirmation, InvoiceStatus, PublicBuyerConfirmation, Verdict
 from core.notifications import get_confirmation, list_confirmations, respond_to_confirmation
@@ -56,7 +60,11 @@ class CheckoutTestRequest(BaseModel):
     agent_detected: bool | None = Field(default=None)
 
 
-class ConfirmationResponseRequest(BaseModel):
+class ConfirmationConsentRequest(BaseModel):
+    consent: StrictBool = False
+
+
+class ConfirmationResponseRequest(ConfirmationConsentRequest):
     approved: bool
     channel: Literal["email", "sms"] | None = None
 
@@ -110,9 +118,14 @@ def get_confirmation_by_token(token: str):
 
 
 @app.post("/api/confirmations/{token}/confirm")
-def confirm_purchase(token: str):
+def confirm_purchase(token: str, request: Request, body: ConfirmationConsentRequest | None = None):
     try:
-        return respond_to_confirmation(token, approved=True)
+        return respond_to_confirmation(
+            token, approved=True, consent=body.consent if body else False,
+            ip_address=request.client.host if request.client else None,
+            forwarded_for=", ".join(request.headers.getlist("x-forwarded-for")) if "x-forwarded-for" in request.headers else None,
+            user_agent=request.headers.get("user-agent"),
+        )
     except KeyError:
         raise HTTPException(status_code=404, detail="Unknown confirmation token.") from None
     except ValueError as exc:
@@ -130,13 +143,58 @@ def deny_purchase(token: str):
 
 
 @app.post("/api/confirmations/{token}/respond")
-def respond_purchase(token: str, body: ConfirmationResponseRequest):
+def respond_purchase(token: str, body: ConfirmationResponseRequest, request: Request):
     try:
-        return respond_to_confirmation(token, approved=body.approved, channel=body.channel)
+        return respond_to_confirmation(
+            token, approved=body.approved, consent=body.consent, channel=body.channel,
+            ip_address=request.client.host if request.client else None,
+            forwarded_for=", ".join(request.headers.getlist("x-forwarded-for")) if "x-forwarded-for" in request.headers else None,
+            user_agent=request.headers.get("user-agent"),
+        )
     except KeyError:
         raise HTTPException(status_code=404, detail="Unknown confirmation token.") from None
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def chargeback_evidence(action_id: str, credentials: HTTPBasicCredentials | None) -> dict:
+    expected = os.getenv("CARTGUARD_OPERATOR_TOKEN") or os.getenv("AR_SIEGE_OPERATOR_TOKEN")
+    if expected and (
+        not credentials or not compare_digest(credentials.password.encode(), expected.encode())
+    ):
+        raise HTTPException(status_code=401, detail="Merchant credentials required.",
+                            headers={"WWW-Authenticate": 'Basic realm="CartGuard evidence"'})
+    if not expected and os.getenv("MONGODB_URI"):
+        raise HTTPException(status_code=503, detail="Configure a merchant operator passcode to export evidence.")
+    row = get_db().actions.find_one({"_id": action_id}, {"chargeback_evidence": 1})
+    evidence = row.get("chargeback_evidence") if row else None
+    if not evidence:
+        raise HTTPException(status_code=404, detail="No consent receipt for this action.")
+    if not expected and evidence["notification_delivery_status"] != "preview":
+        raise HTTPException(status_code=503, detail="Configure a merchant operator passcode to export evidence.")
+    return evidence
+
+
+_merchant_basic = HTTPBasic(auto_error=False)
+
+
+@app.get("/api/chargeback-evidence/{action_id}")
+def download_chargeback_evidence(
+    action_id: str, credentials: HTTPBasicCredentials | None = Depends(_merchant_basic),
+):
+    evidence = chargeback_evidence(action_id, credentials)
+    return JSONResponse({"version": 1, **evidence}, headers={
+        "Cache-Control": "no-store",
+        "Content-Disposition": 'attachment; filename="cartguard-chargeback-evidence.json"',
+    })
+
+
+@app.get("/api/chargeback-evidence/{action_id}/verify")
+def verify_chargeback_evidence(
+    action_id: str, credentials: HTTPBasicCredentials | None = Depends(_merchant_basic),
+):
+    evidence = chargeback_evidence(action_id, credentials)
+    return JSONResponse({"valid": verify_receipt(evidence["receipt"])}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/scoreboard")
