@@ -64,7 +64,7 @@ def test_real_request_shape_idempotency_and_no_implicit_execution(monkeypatch):
         assert path == "/rooms/review-room/messages"
         payload = kwargs["json"]
         assert payload["mentions"] == ["finance-teammate"]
-        assert payload["idempotency_key"] == f"ar-siege-review-{action.id}"
+        assert payload["idempotency_key"].startswith("ar-siege-review-")
         assert f"https://dashboard.example/?approval={action.id}" in payload["content"]
         assert "high_value_approval" in payload["content"]
         assert get_db().customers.find_one({"_id": "customer-05"})["name"] in payload["content"]
@@ -137,3 +137,25 @@ def test_oasis_external_write_requires_operator_passcode(monkeypatch):
         assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "wrong"}).status_code == 403
         assert not calls
         assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"
+
+
+def test_retry_keeps_delivery_key_but_fresh_memory_run_gets_new_key(monkeypatch):
+    keys = []
+    monkeypatch.setattr(oasis, "_room", lambda: ("same-room", "same-teammate"))
+
+    def fail_delivery(method, path, **kwargs):
+        keys.append(kwargs["json"]["idempotency_key"])
+        raise oasis.OasisUnavailable("network lost after sending")
+
+    monkeypatch.setattr(oasis, "_call", fail_delivery)
+    action = pending_action()
+    for _ in range(2):
+        with pytest.raises(oasis.OasisUnavailable):
+            oasis.send_review(action.id)
+    assert keys[0] == keys[1]
+    get_db.cache_clear()
+    seed()
+    action = pending_action()
+    with pytest.raises(oasis.OasisUnavailable):
+        oasis.send_review(action.id)
+    assert keys[2] != keys[0]

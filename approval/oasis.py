@@ -8,6 +8,7 @@ dashboard request. Native tool approval cards are not fabricated.
 
 import os
 from threading import RLock
+from uuid import uuid4
 
 import httpx
 
@@ -84,6 +85,13 @@ def send_review(action_id: str) -> dict:
         saved = db.agent_state.find_one({"_id": f"oasis-request-{action_id}"})
         if saved and saved.get("status") == "sent":
             return {key: value for key, value in saved.items() if key != "_id"}
+        delivery_id = f"oasis-delivery-{action_id}"
+        db.agent_state.update_one(
+            {"_id": delivery_id},
+            {"$setOnInsert": {"key": f"ar-siege-review-{uuid4()}"}},
+            upsert=True,
+        )
+        delivery_key = db.agent_state.find_one({"_id": delivery_id})["key"]
         room_id, agent_id = _room()
         invoice = load(Invoice, db.invoices.find_one({"_id": record.proposal.invoice_id}))
         customer = load(Customer, db.customers.find_one({"_id": record.proposal.customer_id}))
@@ -111,7 +119,7 @@ def send_review(action_id: str) -> dict:
         )
         message = _call("POST", f"/rooms/{room_id}/messages", json={
             "content": content, "mentions": [agent_id],
-            "idempotency_key": f"ar-siege-review-{action_id}",
+            "idempotency_key": delivery_key,
         })
         result = {
             "status": "sent", "room_id": room_id, "agent_id": agent_id,
