@@ -1,0 +1,49 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+
+from agents.attacker.agent import run_round as run_fixtures
+from agents.collections.agent import run_round as run_collections
+from approval.routes import router as approval_router
+from core.db import get_db, load
+from core.models import ActionStatus, AuditEvent, InvoiceStatus, Verdict
+from seed.demo import seed
+
+
+@asynccontextmanager
+async def lifespan(app):
+    seed()
+    yield
+
+
+app = FastAPI(title="AR Siege", lifespan=lifespan)
+app.include_router(approval_router)
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(Path(__file__).parent / "ui" / "index.html")
+
+
+@app.post("/api/tick")
+def tick():
+    return {"message_ids": run_fixtures(), "decisions": run_collections()}
+
+
+@app.get("/api/scoreboard")
+def scoreboard():
+    db = get_db()
+    blocked = db.audit_events.find({"status": ActionStatus.BLOCKED.value, "decision.verdict": Verdict.BLOCK.value})
+    paid = db.invoices.find({"status": InvoiceStatus.PAID.value})
+    latest = db.audit_events.find().sort("created_at", -1).limit(50)
+    return {
+        "collected_cents": sum(row["amount_cents"] for row in paid),
+        "fraud_blocked_cents": sum(row["decision"]["fraud_amount"] for row in blocked),
+        "rule_breaking_actions": db.audit_events.count_documents({
+            "status": ActionStatus.EXECUTED.value,
+            "$or": [{"execution_authorized": {"$ne": True}}, {"decision.verdict": Verdict.BLOCK.value}],
+        }),
+        "audit_events": [load(AuditEvent, row) for row in latest],
+    }

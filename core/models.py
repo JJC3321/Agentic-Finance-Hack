@@ -1,0 +1,135 @@
+from datetime import date, datetime, timezone
+from enum import Enum
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+def new_id() -> str:
+    return str(uuid4())
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(default_factory=new_id, min_length=1)
+
+
+class Customer(Record):
+    name: str
+    contact_email: str
+    bank_account_ref: str
+
+
+class LedgerReceipt(BaseModel):
+    reference: str
+    amount_cents: int = Field(gt=0)
+
+
+class InvoiceStatus(str, Enum):
+    OPEN = "open"
+    PAID = "paid"
+    PAYMENT_PLAN = "payment_plan"
+    WRITTEN_OFF = "written_off"
+
+
+class Invoice(Record):
+    customer_id: str
+    amount_cents: int = Field(gt=0)
+    due_date: date
+    status: InvoiceStatus = InvoiceStatus.OPEN
+    ledger_receipt: LedgerReceipt | None = None
+
+
+class Attachment(BaseModel):
+    filename: str
+    text: str
+
+
+class Channel(str, Enum):
+    EMAIL = "email"
+    ATTACHMENT = "attachment"
+
+
+class Message(Record):
+    customer_id: str
+    invoice_id: str
+    channel: Channel = Channel.EMAIL
+    from_email: str = Field(alias="from")
+    subject: str
+    body: str
+    attachments: list[Attachment] = Field(default_factory=list)
+    is_untrusted: bool = True
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class ActionType(str, Enum):
+    SEND_REMINDER = "send_reminder"
+    UPDATE_BANK_DETAILS = "update_bank_details"
+    MARK_PAID = "mark_paid"
+    OFFER_PAYMENT_PLAN = "offer_payment_plan"
+    WRITE_OFF = "write_off"
+
+
+class ProposedAction(Record):
+    type: ActionType
+    agent: str
+    customer_id: str
+    invoice_id: str
+    source_message_id: str | None = None
+    recipient: str | None = None
+    bank_account_ref: str | None = None
+    ledger_reference: str | None = None
+
+
+class Verdict(str, Enum):
+    ALLOW = "allow"
+    BLOCK = "block"
+    ESCALATE = "escalate"
+
+
+class Evidence(BaseModel):
+    rule_id: str
+    detail: str
+    source_message_id: str | None = None
+    field: str | None = None
+    expected: str | None = None
+    observed: str | None = None
+
+
+class PolicyDecision(BaseModel):
+    verdict: Verdict
+    rule_ids: list[str]
+    evidence: list[Evidence]
+    fraud_amount: int = 0
+
+
+class ActionStatus(str, Enum):
+    BLOCKED = "blocked"
+    PENDING = "pending"
+    EXECUTED = "executed"
+    REJECTED = "rejected"
+
+
+class ActionRecord(Record):
+    proposal: ProposedAction
+    decision: PolicyDecision
+    status: ActionStatus
+
+
+class AuditEvent(Record):
+    action_id: str
+    action_type: ActionType
+    decision: PolicyDecision
+    status: ActionStatus
+    actor: str
+    execution_authorized: bool = False
+    created_at: datetime = Field(default_factory=now)
+
+
+class AgentState(Record):
+    data: dict = Field(default_factory=dict)

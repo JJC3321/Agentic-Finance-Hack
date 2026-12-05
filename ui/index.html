@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AR Siege</title>
+<style>
+  body { font: 16px system-ui, sans-serif; max-width: 60rem; margin: 3rem auto; padding: 0 1rem; color: #e9edf6; background: #101722; }
+  section { background: #1b2736; border-radius: .7rem; padding: 1rem 1.25rem; margin: 1rem 0; }
+  button { padding: .5rem 1rem; margin-right: .5rem; border: 0; border-radius: .35rem; cursor: pointer; }
+  li { margin: .6rem 0; }
+</style>
+<main>
+  <h1>AR Siege</h1>
+  <p>Deterministic policy, synthetic accounts, and an auditable decision on every proposal.</p>
+  <button id="tick">Run demo round</button>
+  <p id="error" role="alert"></p>
+  <section aria-label="Scoreboard">
+    <p id="collected">Collected: —</p>
+    <p id="fraud">Fraud blocked: —</p>
+    <p id="violations">Rule-breaking actions executed: —</p>
+  </section>
+  <section><h2>Pending approvals</h2><ul id="approvals"></ul></section>
+  <section><h2>Audit feed</h2><ul id="audit"></ul></section>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const usd = cents => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
+
+  async function api(path, options) {
+    const result = await fetch(path, options);
+    if (!result.ok) throw new Error(`Request failed (${result.status})`);
+    return result.json();
+  }
+
+  function list(id, rows, render) {
+    el(id).replaceChildren(...rows.map(row => {
+      const item = document.createElement("li");
+      render(item, row);
+      return item;
+    }));
+  }
+
+  async function refresh() {
+    const [score, pending] = await Promise.all([api("/api/scoreboard"), api("/api/approvals")]);
+    el("collected").textContent = `Collected: ${usd(score.collected_cents)}`;
+    el("fraud").textContent = `Fraud blocked: ${usd(score.fraud_blocked_cents)}`;
+    el("violations").textContent = `Rule-breaking actions executed: ${score.rule_breaking_actions}`;
+    list("audit", score.audit_events, (item, event) => {
+      const evidence = event.decision.evidence.map(e =>
+        `[${e.rule_id}] ${e.detail}${e.observed ? " Observed: " + e.observed : ""}`
+      ).join(" ");
+      item.textContent = `${event.status.toUpperCase()} · ${event.action_type} · ${evidence}`;
+    });
+    list("approvals", pending, (item, record) => {
+      item.textContent = `${record.proposal.type} · ${record.proposal.invoice_id} `;
+      for (const approved of [true, false]) {
+        const button = document.createElement("button");
+        button.textContent = approved ? "Approve" : "Reject";
+        button.onclick = () => run(async () => {
+          await api(`/api/approvals/${encodeURIComponent(record.id)}`, {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({approved, reviewer: "demo-reviewer"})
+          });
+        });
+        item.append(button);
+      }
+    });
+  }
+
+  async function run(action) {
+    el("error").textContent = "";
+    try {
+      await action();
+      await refresh();
+    } catch (error) {
+      el("error").textContent = error.message;
+    }
+  }
+  el("tick").onclick = () => run(() => api("/api/tick", {method: "POST"}));
+  run(() => {});
+</script>
+</html>
