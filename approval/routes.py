@@ -1,9 +1,12 @@
+import os
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from core.actions import resolve_action
 from core.db import get_db, load
 from core.models import ActionRecord, ActionStatus
+from approval.oasis import OasisUnavailable, send_review
 
 
 router = APIRouter(prefix="/api/approvals")
@@ -18,6 +21,46 @@ class Review(BaseModel):
 def pending_approvals():
     rows = get_db().actions.find({"status": ActionStatus.PENDING.value})
     return [load(ActionRecord, row) for row in rows]
+
+
+@router.get("/context")
+def dashboard_context():
+    """Display metadata only: policy and financial totals stay in the core."""
+    db = get_db()
+    invoices = list(db.invoices.find())
+    oasis_requests = {
+        row["_id"].removeprefix("oasis-request-"): {
+            "status": row.get("status"), "url": row.get("url"),
+        }
+        for row in db.agent_state.find({"_id": {"$regex": "^oasis-request-"}})
+    }
+    return {
+        "customers": {row["_id"]: {"name": row["name"]} for row in db.customers.find()},
+        "invoices": {row["_id"]: {"amount_cents": row["amount_cents"]} for row in invoices},
+        "actions": {row["_id"]: load(ActionRecord, row) for row in db.actions.find()},
+        "total_receivable_cents": sum(row["amount_cents"] for row in invoices),
+        "invoice_count": len(invoices),
+        "action_count": db.actions.count_documents({}),
+        "blocked_count": db.actions.count_documents({"status": "blocked", "decision.fraud_amount": {"$gt": 0}}),
+        "oasis_requests": oasis_requests,
+        "integrations": [
+            {"name": "MongoDB", "status": "connected" if os.getenv("MONGODB_URI") else "local", "detail": "Atlas system of record" if os.getenv("MONGODB_URI") else "In-memory MongoDB mock; data resets on restart"},
+            {"name": "Archil", "status": "configured" if os.getenv("ARCHIL_API_KEY") else "local", "detail": "Attachment inspection; inspect the sandbox evidence for execution provider"},
+            {"name": "Oasis", "status": "connected" if oasis_requests else "configured" if os.getenv("OASIS_API_KEY") else "unconfigured", "detail": "Human review teammate handoff" if os.getenv("OASIS_API_KEY") else "Local human fallback available"},
+        ],
+    }
+
+
+@router.post("/{action_id}/oasis")
+def route_to_oasis(action_id: str):
+    try:
+        return send_review(action_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown action.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OasisUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.post("/{action_id}", response_model=ActionRecord)

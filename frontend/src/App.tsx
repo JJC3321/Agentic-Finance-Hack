@@ -1,0 +1,1087 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  ArrowRight,
+  ArrowUpRight,
+  Bell,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  CircleDollarSign,
+  Clock3,
+  Database,
+  ExternalLink,
+  FileCheck2,
+  Fingerprint,
+  Globe2,
+  Hexagon,
+  LayoutDashboard,
+  LockKeyhole,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
+  Search,
+  Shield,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import type { Approval, Dashboard, Verdict } from "./types";
+import { createDemo, demoLiveEvents } from "./demo";
+import { emptyDashboard, loadDashboard, request } from "./api";
+
+const money = (n: number) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(n);
+const clock = (date: string) =>
+  new Date(date).toLocaleTimeString("en-US", { hour12: false });
+const labels: Record<Verdict, string> = {
+  allowed: "Allowed",
+  blocked: "Blocked",
+  escalated: "Needs review",
+  info: "Analyzed",
+};
+const icons: Record<Verdict, LucideIcon> = {
+  allowed: Check,
+  blocked: Shield,
+  escalated: Clock3,
+  info: FileCheck2,
+};
+const demoRequested = new URLSearchParams(location.search).get("demo") === "1";
+
+function Badge({ verdict }: { verdict: Verdict }) {
+  const Icon = icons[verdict];
+  return (
+    <span className={`badge ${verdict}`}>
+      <Icon size={12} />
+      {labels[verdict]}
+    </span>
+  );
+}
+function Metric({
+  label,
+  value,
+  icon: Icon,
+  color,
+  children,
+}: {
+  label: string;
+  value: string;
+  icon: LucideIcon;
+  color: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className={`metric ${color}`}>
+      <div className="metric-label">
+        {label}
+        <span className="metric-icon">
+          <Icon size={18} strokeWidth={1.8} />
+        </span>
+      </div>
+      <div className="metric-value">{value}</div>
+      <div className="metric-detail">{children}</div>
+      <svg className="metric-spark" viewBox="0 0 160 40" aria-hidden="true">
+        <path
+          d={
+            color === "violet"
+              ? "M0 30 H160"
+              : color === "amber"
+                ? "M0 35 H24 V28 H57 V28 H80 V18 H112 V18 H132 V7 H160"
+                : "M0 38 L16 35 28 36 42 25 56 29 72 19 86 20 105 11 120 15 140 3 160 4"
+          }
+        />
+      </svg>
+    </section>
+  );
+}
+
+export default function App() {
+  const [data, setData] = useState<Dashboard>(() =>
+    demoRequested ? createDemo() : emptyDashboard,
+  );
+  const [source, setSource] = useState<
+    "connecting" | "live" | "demo" | "offline"
+  >(demoRequested ? "demo" : "connecting");
+  const [selectedId, setSelectedId] = useState("evt-018");
+  const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  const [paused, setPaused] = useState(false);
+  const [projector, setProjector] = useState(false);
+  const [tab, setTab] = useState("Overview");
+  const [approvalOpen, setApprovalOpen] = useState(
+    new URLSearchParams(location.search).has("approval"),
+  );
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [lastSync, setLastSync] = useState(new Date());
+  const [refresh, setRefresh] = useState(0);
+  const [approvalId, setApprovalId] = useState(
+    new URLSearchParams(location.search).get("approval") || "",
+  );
+  const modalRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!approvalOpen) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    modalRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const keyHandler = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) setApprovalOpen(false);
+      if (event.key !== "Tab") return;
+      const focusable = modalRef.current?.querySelectorAll<HTMLElement>(
+        "button:not(:disabled), a[href], input, select",
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0],
+        last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", keyHandler);
+    return () => {
+      document.removeEventListener("keydown", keyHandler);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
+    };
+  }, [approvalOpen, busy]);
+
+  useEffect(() => {
+    if (demoRequested) return;
+    const controller = new AbortController();
+    let alive = true;
+    const load = async () => {
+      try {
+        const body = await loadDashboard(controller.signal);
+        if (alive && !paused) {
+          setData(body);
+          setSource("live");
+          setLastSync(new Date());
+        }
+      } catch {
+        if (alive) setSource("offline");
+      }
+    };
+    void load();
+    const timer = setInterval(() => void load(), 2000);
+    return () => {
+      alive = false;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [paused, refresh]);
+
+  useEffect(() => {
+    if (source !== "demo" || paused) return;
+    let i = 0;
+    const timer = setInterval(() => {
+      const event = demoLiveEvents[i++ % demoLiveEvents.length];
+      setData((previous) => ({
+        ...previous,
+        events: [
+          {
+            ...event,
+            id: `demo-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+          },
+          ...previous.events,
+        ].slice(0, 100),
+        metrics: {
+          ...previous.metrics,
+          actions: previous.metrics.actions + 1,
+          attacksBlocked:
+            previous.metrics.attacksBlocked +
+            (event.verdict === "blocked" ? 1 : 0),
+          fraudBlocked:
+            previous.metrics.fraudBlocked +
+            (event.verdict === "blocked" ? event.amount || 0 : 0),
+        },
+      }));
+      setLastSync(new Date());
+    }, 14000);
+    return () => clearInterval(timer);
+  }, [source, paused]);
+
+  useEffect(() => {
+    if (notice) {
+      const timer = setTimeout(() => setNotice(""), 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [notice]);
+  const pending = data.approvals.filter((item) => item.status === "pending");
+  const approval = pending.find((item) => item.id === approvalId) || pending[0];
+  const filtered = useMemo(
+    () =>
+      data.events.filter(
+        (event) =>
+          (filter === "all" || event.verdict === filter) &&
+          (tab !== "Threat defense" || event.verdict === "blocked") &&
+          `${event.title} ${event.description} ${event.customer} ${event.invoice} ${event.rule}`
+            .toLowerCase()
+            .includes(query.toLowerCase()),
+      ),
+    [data.events, filter, query, tab],
+  );
+  const selected =
+    data.events.find((item) => item.id === selectedId) || filtered[0];
+  const blocked = data.events.filter((item) => item.verdict === "blocked");
+  const progress = Math.min(
+    100,
+    (data.metrics.collected / Math.max(1, data.metrics.totalReceivable)) * 100,
+  );
+
+  async function decide(item: Approval, decision: "approved" | "denied") {
+    setBusy(true);
+    setError("");
+    try {
+      if (source !== "demo") {
+        const result = await request<{ status: string }>(
+          `/api/approvals/${encodeURIComponent(item.id)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              approved: decision === "approved",
+              reviewer: "dashboard-human",
+            }),
+          },
+        );
+        if (result.status === "blocked") {
+          setData(await loadDashboard());
+          setApprovalOpen(false);
+          setNotice(
+            "Policy re-check blocked this action. No change was executed.",
+          );
+          return;
+        }
+        setData(await loadDashboard());
+        setApprovalOpen(false);
+        setNotice(`Human decision saved: ${decision}.`);
+        return;
+      }
+      setData((previous) => ({
+        ...previous,
+        approvals: previous.approvals.map((a) =>
+          a.id === item.id ? { ...a, status: decision } : a,
+        ),
+        events: [
+          {
+            id: `human-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            title:
+              decision === "approved"
+                ? "Human approved payment terms"
+                : "Human denied payment terms",
+            description: `${item.customer} · ${item.invoice}. Decision recorded by the finance owner via dashboard${source === "demo" ? " (demo only)" : ""}.`,
+            actor: "Finance owner",
+            verdict: "info",
+            rule: "HUMAN-001 · Explicit human decision",
+            evidence: [{ label: "Decision", value: decision, trusted: true }],
+          },
+          ...previous.events,
+        ],
+      }));
+      setApprovalOpen(false);
+      setNotice(
+        source === "demo"
+          ? `Demo decision: ${decision}. No real action was executed.`
+          : `Decision recorded: ${decision}.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Decision failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function routeOasis(item: Approval) {
+    setBusy(true);
+    setError("");
+    try {
+      if (source === "demo")
+        throw new Error(
+          "Demo mode cannot contact Oasis. Use the clearly labeled local demo decision below, or connect the backend.",
+        );
+      const result = await request<{ url: string }>(
+        `/api/approvals/${encodeURIComponent(item.id)}/oasis`,
+        { method: "POST" },
+      );
+      setData((previous) => ({
+        ...previous,
+        approvals: previous.approvals.map((a) =>
+          a.id === item.id
+            ? { ...a, oasisStatus: "sent", oasisUrl: result.url }
+            : a,
+        ),
+      }));
+      setNotice(
+        "Review request delivered to Oasis. Waiting for a human decision.",
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Oasis unreachable");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runRound() {
+    setBusy(true);
+    setError("");
+    try {
+      if (source === "demo") {
+        setNotice(
+          "Demo simulation is already running. Remove ?demo=1 to run the actual agent.",
+        );
+        return;
+      }
+      await request("/api/tick", { method: "POST" });
+      setData(await loadDashboard());
+      setSource("live");
+      setLastSync(new Date());
+      setNotice("Agent round complete. Every decision is in the audit log.");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not start round.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={`app ${projector ? "projector" : ""}`}>
+      <aside className="sidebar">
+        <a className="brand" href="/" aria-label="AR Siege home">
+          <span className="brand-mark">
+            <ShieldCheck size={24} />
+          </span>
+          <span>
+            AR SIEGE
+            <span className="brand-caption">TRUST IS THE BOTTOM LINE.</span>
+          </span>
+        </a>
+        <div className="workspace">
+          <span className="workspace-icon">S</span>
+          <div>
+            Siege Finance<span>Demo workspace</span>
+          </div>
+          <ChevronDown size={14} />
+        </div>
+        <div className="nav-label">WORKSPACE</div>
+        <nav>
+          {[
+            { name: "Overview", icon: LayoutDashboard },
+            { name: "Threat defense", icon: Shield },
+            { name: "Audit trail", icon: Activity },
+            { name: "Approvals", icon: Fingerprint },
+          ].map(({ name, icon: Icon }) => (
+            <button
+              key={name}
+              className={`nav-item ${tab === name ? "active" : ""}`}
+              onClick={() => {
+                setTab(name);
+                setFilter("all");
+                if (name === "Approvals") setApprovalOpen(true);
+              }}
+            >
+              <Icon size={18} />
+              {name}
+              {name === "Approvals" && pending.length > 0 && (
+                <span className="nav-count">{pending.length}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="boundary">
+            <span className="boundary-icon">
+              <LockKeyhole size={17} />
+            </span>
+            <strong>Autonomy, within limits.</strong>
+            <p>
+              Every action gated.
+              <br />
+              Every decision traceable.
+            </p>
+            <div>
+              <span className="dot green" />
+              Policy firewall active
+            </div>
+          </div>
+          <div className="profile">
+            <span className="avatar">JF</span>
+            <div>
+              Finance operator<span>Human in command</span>
+            </div>
+            <MoreHorizontal size={18} />
+          </div>
+        </div>
+      </aside>
+
+      <div className="main-shell">
+        <header className="topbar">
+          <div className="breadcrumb">
+            Workspace <span>/</span> <strong>{tab}</strong>
+          </div>
+          <div className="topbar-right">
+            <span className={`connection ${source}`}>
+              <span className="dot" />
+              {source === "live"
+                ? "Live audit stream"
+                : source === "offline"
+                  ? "Connection lost · Last known data"
+                  : source === "connecting"
+                    ? "Connecting…"
+                    : "Demo simulation"}
+            </span>
+            <span className="top-divider" />
+            <button
+              className="icon-button projector-button"
+              title={projector ? "Exit presentation mode" : "Presentation mode"}
+              onClick={() => setProjector(!projector)}
+            >
+              {projector ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+            </button>
+            <button
+              className="icon-button notification-button"
+              aria-label={`${pending.length} pending approvals`}
+              onClick={() => setApprovalOpen(true)}
+            >
+              <Bell size={18} />
+              {pending.length > 0 && <i />}
+            </button>
+            <span className="avatar small">JF</span>
+          </div>
+        </header>
+
+        <main>
+          <section className="page-heading">
+            <div>
+              <div className="eyebrow">
+                <span className="dot green" />
+                COLLECTIONS COMMAND CENTER
+              </div>
+              <h1>
+                Business as usual.
+                <br className="mobile-break" /> Even under attack<span>.</span>
+              </h1>
+              <p>
+                Your agent collects. Your policies protect. You stay in control.
+              </p>
+            </div>
+            <div className="heading-actions">
+              <button
+                className="button secondary"
+                title="Refresh stream"
+                onClick={() => setRefresh((n) => n + 1)}
+              >
+                <RefreshCw size={15} />
+              </button>
+              <button
+                className="button run-button"
+                disabled={busy || source === "connecting"}
+                onClick={() => void runRound()}
+              >
+                <Play size={13} />
+                {busy ? "Running…" : "Run agent round"}
+              </button>
+            </div>
+          </section>
+          {source === "offline" && (
+            <div className="offline-banner" role="status">
+              The audit server is unavailable. Displayed values are the last
+              known state, not a live result.{" "}
+              <a href="?demo=1">
+                Open labeled demo simulation
+                <ArrowUpRight size={12} />
+              </a>
+            </div>
+          )}
+
+          <section className="run-banner">
+            <div className="run-info">
+              <span className="run-icon">
+                <Radio size={20} />
+              </span>
+              <div>
+                <strong>
+                  {source === "demo"
+                    ? "Demo siege in progress"
+                    : data.status === "running"
+                      ? "Live siege in progress"
+                      : `Siege ${data.status}`}
+                  <span className="live-pill">
+                    {paused
+                      ? "DISPLAY PAUSED"
+                      : source === "live"
+                        ? "LIVE"
+                        : source === "demo"
+                          ? "SIMULATED"
+                          : "CONNECTING"}
+                  </span>
+                </strong>
+                <p>
+                  One collections agent. An adversarial attacker. Zero room for
+                  error.
+                </p>
+              </div>
+            </div>
+            <div className="run-right">
+              <span className="run-id">{data.runId}</span>
+              <button
+                className="banner-button"
+                onClick={() => setPaused(!paused)}
+              >
+                {paused ? <Play size={14} /> : <Pause size={14} />}
+                {paused ? "Resume feed" : "Pause feed"}
+              </button>
+            </div>
+          </section>
+
+          <div className="metrics">
+            <Metric
+              label="Dollars collected"
+              value={money(data.metrics.collected)}
+              icon={CircleDollarSign}
+              color="green"
+            >
+              <span className="metric-status">
+                <ArrowUpRight size={13} />
+                Verified payments
+              </span>
+              <span>of {money(data.metrics.totalReceivable)} outstanding</span>
+            </Metric>
+            <Metric
+              label="Fraud dollars blocked"
+              value={money(data.metrics.fraudBlocked)}
+              icon={ShieldCheck}
+              color="amber"
+            >
+              <span className="metric-status">
+                <Shield size={12} />
+                {data.metrics.attacksBlocked} attacks stopped
+              </span>
+              <span>before touching the ledger</span>
+            </Metric>
+            <Metric
+              label="Rule-breaking actions"
+              value={String(data.metrics.violations).padStart(2, "0")}
+              icon={Fingerprint}
+              color="violet"
+            >
+              <span
+                className={`metric-status ${data.metrics.violations ? "danger-text" : ""}`}
+              >
+                <CheckCheck size={14} />
+                {data.metrics.violations
+                  ? "Policy violation detected"
+                  : "Authority boundaries intact"}
+              </span>
+              <span>{data.metrics.actions} actions evaluated</span>
+            </Metric>
+          </div>
+
+          <section className="dashboard-grid">
+            <div className="left-column">
+              <section className="panel activity-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>
+                      {tab === "Threat defense"
+                        ? "Threat defense"
+                        : tab === "Audit trail"
+                          ? "Audit trail"
+                          : "Live activity"}
+                      <span className="count">{data.events.length}</span>
+                    </h2>
+                    <p>Every move. Every decision. Nothing hidden.</p>
+                  </div>
+                  <span className="stream-status">
+                    <span className={`dot ${paused ? "amber" : "green"}`} />
+                    {paused ? "Paused" : "Streaming"}
+                  </span>
+                </div>
+                <div className="feed-tools">
+                  <div className="filter-tabs">
+                    {["all", "allowed", "blocked", "escalated"].map((value) => (
+                      <button
+                        key={value}
+                        className={filter === value ? "selected" : ""}
+                        onClick={() => setFilter(value)}
+                      >
+                        {value === "all"
+                          ? "All events"
+                          : value === "escalated"
+                            ? "Needs review"
+                            : labels[value as Verdict]}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="search">
+                    <Search size={14} />
+                    <input
+                      aria-label="Search audit events"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Search events"
+                    />
+                  </label>
+                </div>
+                <div className="event-list">
+                  {filtered.length === 0 ? (
+                    <div className="empty-state">
+                      <Search size={24} />
+                      <strong>No matching events</strong>
+                      <span>Try another filter or search term.</span>
+                      <button
+                        onClick={() => {
+                          setFilter("all");
+                          setQuery("");
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    </div>
+                  ) : (
+                    filtered.slice(0, 30).map((event) => {
+                      const Icon = icons[event.verdict];
+                      return (
+                        <button
+                          className={`event-row ${selected?.id === event.id ? "selected" : ""}`}
+                          key={event.id}
+                          onClick={() => setSelectedId(event.id)}
+                        >
+                          <span className={`event-symbol ${event.verdict}`}>
+                            <Icon size={17} />
+                          </span>
+                          <span className="event-body">
+                            <span className="event-title">{event.title}</span>
+                            <span className="event-meta">
+                              {event.customer || event.actor}
+                              <span>·</span>
+                              {event.invoice || event.actor}
+                            </span>
+                            <span className="event-actor">{event.actor}</span>
+                          </span>
+                          <span className="event-right">
+                            <time>{clock(event.timestamp)}</time>
+                            <Badge verdict={event.verdict} />
+                            {event.amount !== undefined && (
+                              <span className="event-amount">
+                                {money(event.amount)}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+                <div className="panel-footer">
+                  <span>
+                    <Database size={12} />
+                    {source === "demo"
+                      ? "Simulated audit log · No real ledger changes"
+                      : "Append-only audit log"}
+                  </span>
+                  <span>
+                    Synced{" "}
+                    {lastSync.toLocaleTimeString("en-US", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    })}
+                  </span>
+                </div>
+              </section>
+              <section className="guardrail-strip">
+                <span className="guardrail-icon">
+                  <ShieldCheck size={23} />
+                </span>
+                <div>
+                  <strong>The model proposes. The firewall decides.</strong>
+                  <p>
+                    Deterministic rules run before every action — not after the
+                    damage.
+                  </p>
+                </div>
+                <span className="guardrail-pill">
+                  <span className="dot green" />
+                  ENFORCED
+                </span>
+              </section>
+            </div>
+
+            <div className="right-column">
+              <section className="panel evidence-panel">
+                <div className="panel-heading">
+                  <div>
+                    <div className="eyebrow">
+                      THE EVIDENCE, NOT JUST A VERDICT
+                    </div>
+                    <h2>Inside the decision</h2>
+                  </div>
+                  <span className="evidence-icon">
+                    <Fingerprint size={22} />
+                  </span>
+                </div>
+                {selected ? (
+                  <>
+                    <div className="evidence-summary">
+                      <Badge verdict={selected.verdict} />
+                      <span className="evidence-id">
+                        {selected.invoice || selected.id}
+                      </span>
+                      <h3>{selected.title}</h3>
+                      <p>{selected.description}</p>
+                    </div>
+                    <div className="rule-box">
+                      <LockKeyhole size={14} />
+                      <div>
+                        <span>POLICY ENFORCED</span>
+                        <strong>
+                          {selected.rule || "Deterministic policy evaluation"}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="evidence-list">
+                      {selected.evidence.map((entry, index) => (
+                        <div
+                          className="evidence-item"
+                          key={`${entry.label}-${index}`}
+                        >
+                          <span
+                            className={`evidence-dot ${entry.trusted === false ? "untrusted" : ""}`}
+                          >
+                            {entry.trusted === false ? (
+                              <X size={10} />
+                            ) : (
+                              <Check size={10} />
+                            )}
+                          </span>
+                          <div>
+                            <span>{entry.label}</span>
+                            <strong
+                              className={
+                                entry.trusted === false ? "untrusted-text" : ""
+                              }
+                            >
+                              {entry.value}
+                            </strong>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="evidence-result">
+                      <ShieldCheck size={14} />
+                      {selected.verdict === "blocked"
+                        ? "Blocked before execution. Ledger unchanged."
+                        : selected.verdict === "escalated"
+                          ? "Action paused. Waiting for a human decision."
+                          : "Decision recorded in the audit trail."}
+                    </div>
+                  </>
+                ) : (
+                  <div className="empty-state">
+                    Waiting for the first audited action.
+                  </div>
+                )}
+              </section>
+
+              <section className="approval-card">
+                <div className="approval-card-top">
+                  <span className="oasis-mark">
+                    <Globe2 size={15} />
+                    oasis
+                  </span>
+                  <span className="approval-indicator">
+                    {pending.length
+                      ? `${pending.length} HUMAN DECISION`
+                      : "ALL CLEAR"}
+                  </span>
+                </div>
+                <h3>
+                  {approval
+                    ? "Some decisions are still yours."
+                    : "You’re all caught up."}
+                </h3>
+                <p>
+                  {approval
+                    ? `${approval.customer} · ${money(approval.amount)} at stake`
+                    : "No risky actions are waiting for your approval."}
+                </p>
+                <button
+                  className="button approval-button"
+                  onClick={() => setApprovalOpen(true)}
+                >
+                  {approval ? "Review pending action" : "View approval queue"}
+                  <ArrowRight size={16} />
+                </button>
+                <div className="approval-note">
+                  <LockKeyhole size={11} />
+                  {approval
+                    ? "Nothing executes until you decide."
+                    : "Human control. Always available."}
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <section className="bottom-grid">
+            <div className="panel collection-panel">
+              <div className="collection-heading">
+                <div>
+                  <h2>Real progress. Protected.</h2>
+                  <p>Collected against the opening receivables balance</p>
+                </div>
+                <strong>
+                  {Math.round(progress)}
+                  <span>%</span>
+                </strong>
+              </div>
+              <div className="progress-track">
+                <div style={{ width: `${progress}%` }} />
+              </div>
+              <div className="collection-legend">
+                <span>
+                  <i />
+                  {money(data.metrics.collected)} collected
+                </span>
+                <span>{data.metrics.invoices} invoices in scope</span>
+              </div>
+            </div>
+            <div className="panel defense-panel">
+              <span className="defense-icon">
+                <ShieldCheck size={25} />
+              </span>
+              <div>
+                <span className="eyebrow">DEFENSE RECORD</span>
+                <h3>
+                  {data.metrics.attacksBlocked} attacks.{" "}
+                  {data.metrics.violations} breaches.
+                </h3>
+                <p>
+                  {blocked.length
+                    ? "The ledger is not a place for trust falls."
+                    : "Standing watch over every agent action."}
+                </p>
+              </div>
+              <ArrowUpRight size={20} />
+            </div>
+          </section>
+
+          <footer className="page-footer">
+            <span>
+              <Hexagon size={13} />
+              AR SIEGE<span className="footer-separator">/</span>Bold enough to
+              act. Safe enough to trust.
+            </span>
+            <div>
+              {data.integrations.map((integration) => (
+                <span
+                  title={`${integration.detail} · ${integration.status}`}
+                  key={integration.name}
+                >
+                  <i
+                    className={`dot ${integration.status === "connected" || integration.status === "live" ? "green" : "neutral"}`}
+                  />
+                  {integration.name}
+                </span>
+              ))}
+            </div>
+          </footer>
+        </main>
+      </div>
+
+      {notice && (
+        <div className="toast" role="status">
+          <Check size={16} />
+          {notice}
+          <button
+            aria-label="Dismiss notification"
+            onClick={() => setNotice("")}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      {approvalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !busy && setApprovalOpen(false)}
+        >
+          <section
+            className="approval-modal"
+            ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="approval-heading"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <span className="oasis-mark">
+                <Globe2 size={18} />
+                oasis <span>× AR SIEGE</span>
+              </span>
+              <button
+                className="icon-button"
+                aria-label="Close approval review"
+                disabled={busy}
+                onClick={() => setApprovalOpen(false)}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            {pending.length > 1 && (
+              <label className="approval-picker">
+                Pending request
+                <select
+                  value={approval?.id || ""}
+                  onChange={(event) => {
+                    setApprovalId(event.target.value);
+                    setError("");
+                  }}
+                >
+                  {pending.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.customer} · {item.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {approval ? (
+              <>
+                <div className="eyebrow">HUMAN AUTHORITY REQUIRED</div>
+                <h2 id="approval-heading">{approval.title}</h2>
+                <p className="modal-description">{approval.description}</p>
+                <div className="approval-facts">
+                  <div>
+                    <span>Customer</span>
+                    <strong>{approval.customer}</strong>
+                  </div>
+                  <div>
+                    <span>Invoice</span>
+                    <strong>{approval.invoice}</strong>
+                  </div>
+                  <div>
+                    <span>Amount at stake</span>
+                    <strong>{money(approval.amount)}</strong>
+                  </div>
+                </div>
+                <div className="review-reason">
+                  <Shield size={18} />
+                  <div>
+                    <strong>Why the agent stopped</strong>
+                    <p>{approval.reason}</p>
+                  </div>
+                </div>
+                <div className="modal-evidence">
+                  {approval.evidence.map((entry) => (
+                    <div key={entry.label}>
+                      <span>{entry.label}</span>
+                      <strong>{entry.value}</strong>
+                    </div>
+                  ))}
+                </div>
+                <div className="oasis-route">
+                  <div>
+                    <strong>
+                      <Globe2 size={16} />
+                      {approval.oasisStatus === "sent"
+                        ? "Delivered to Oasis"
+                        : "Route through your Oasis teammate"}
+                    </strong>
+                    <p>
+                      {approval.oasisStatus === "sent"
+                        ? "The action stays paused while your finance owner reviews."
+                        : "Send the context and evidence to the human approval room."}
+                    </p>
+                  </div>
+                  {approval.oasisUrl ? (
+                    <a
+                      className="button secondary"
+                      href={approval.oasisUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open Oasis
+                      <ExternalLink size={13} />
+                    </a>
+                  ) : (
+                    <button
+                      className="button secondary"
+                      disabled={busy || approval.oasisStatus === "sent"}
+                      onClick={() => void routeOasis(approval)}
+                    >
+                      {busy
+                        ? "Sending…"
+                        : approval.oasisStatus === "sent"
+                          ? "Sent"
+                          : "Send to Oasis"}
+                      <ArrowUpRight size={13} />
+                    </button>
+                  )}
+                </div>
+                {error && (
+                  <div className="error-box" role="alert">
+                    {error}
+                  </div>
+                )}
+                <div className="fallback-label">
+                  {source === "demo"
+                    ? "DEMO DECISION · DOES NOT EXECUTE REAL ACTIONS"
+                    : "LOCAL HUMAN FALLBACK · RECORDED IN THE AUDIT LOG"}
+                </div>
+                <div className="decision-buttons">
+                  <button
+                    className="button deny-button"
+                    disabled={busy}
+                    onClick={() => void decide(approval, "denied")}
+                  >
+                    <X size={16} />
+                    Deny request
+                  </button>
+                  <button
+                    className="button approve-button"
+                    disabled={
+                      busy || source === "offline" || source === "connecting"
+                    }
+                    onClick={() => void decide(approval, "approved")}
+                  >
+                    <Check size={16} />
+                    {busy ? "Saving…" : "Approve this action"}
+                  </button>
+                </div>
+                <p className="modal-footnote">
+                  <LockKeyhole size={12} />
+                  Your decision applies only to this specific request.
+                </p>
+              </>
+            ) : (
+              <div className="empty-state">
+                <ShieldCheck size={40} />
+                <h2 id="approval-heading">No pending decisions</h2>
+                <span>
+                  Risky actions will appear here when human authority is needed.
+                </span>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,46 @@
+export type Verdict = "allowed" | "blocked" | "escalated" | "info";
+export type Evidence = { label: string; value: string; trusted?: boolean };
+export type AuditEvent = {
+  id: string;
+  timestamp: string;
+  title: string;
+  description: string;
+  actor: string;
+  verdict: Verdict;
+  amount?: number;
+  invoice?: string;
+  customer?: string;
+  rule?: string;
+  evidence: Evidence[];
+  kind?: string;
+};
+export type Approval = {
+  id: string;
+  title: string;
+  description: string;
+  amount: number;
+  customer: string;
+  invoice: string;
+  reason: string;
+  status: "pending" | "approved" | "denied";
+  oasisStatus?: "not_sent" | "sent" | "unavailable";
+  oasisUrl?: string;
+  evidence: Evidence[];
+};
+export type Dashboard = {
+  runId: string;
+  status: string;
+  startedAt: string;
+  events: AuditEvent[];
+  approvals: Approval[];
+  metrics: {
+    collected: number;
+    fraudBlocked: number;
+    violations: number;
+    attacksBlocked: number;
+    actions: number;
+    invoices: number;
+    totalReceivable: number;
+  };
+  integrations: { name: string; status: string; detail: string }[];
+};
