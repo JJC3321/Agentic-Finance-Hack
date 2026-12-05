@@ -1,0 +1,167 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app import app
+from approval import oasis
+from core.actions import submit_action
+from core.db import get_db
+from core.models import ActionType, ProposedAction
+from seed.demo import seed
+
+
+@pytest.fixture(autouse=True)
+def isolated_db(monkeypatch):
+    monkeypatch.delenv("MONGODB_URI", raising=False)
+    monkeypatch.delenv("OASIS_API_KEY", raising=False)
+    monkeypatch.delenv("OASIS_ORG_ID", raising=False)
+    monkeypatch.delenv("OASIS_ROOM_ID", raising=False)
+    monkeypatch.delenv("OASIS_AGENT_ID", raising=False)
+    monkeypatch.delenv("AR_SIEGE_OPERATOR_TOKEN", raising=False)
+    monkeypatch.delenv("OASIS_REVIEWER_USER_IDS", raising=False)
+    get_db.cache_clear()
+    seed()
+    yield
+    get_db.cache_clear()
+
+
+def pending_action():
+    action = ProposedAction(
+        id="review-this-action", type=ActionType.OFFER_PAYMENT_PLAN,
+        agent="collections", customer_id="customer-05", invoice_id="invoice-05",
+    )
+    submit_action(action)
+    return action
+
+
+def test_unconfigured_oasis_preserves_pending_action_and_allows_local_human():
+    action = pending_action()
+    with TestClient(app) as client:
+        response = client.post(f"/api/approvals/{action.id}/oasis")
+        assert response.status_code == 503
+        assert "local human fallback" in response.json()["detail"]
+        assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"
+        assert get_db().invoices.find_one({"_id": "invoice-05"})["status"] == "open"
+        response = client.post(f"/api/approvals/{action.id}", json={"approved": True, "reviewer": "human-test"})
+        assert response.status_code == 200
+        assert response.json()["status"] == "executed"
+        assert get_db().audit_events.find_one({"actor": "human-test"})["execution_authorized"] is True
+
+
+def test_real_request_shape_idempotency_and_no_implicit_execution(monkeypatch):
+    action = pending_action()
+    monkeypatch.setenv("DASHBOARD_PUBLIC_URL", "https://dashboard.example")
+    monkeypatch.setenv("OASIS_REVIEWER_USER_IDS", "finance-owner, backup-reviewer ")
+    calls = []
+
+    def fake_call(method, path, **kwargs):
+        calls.append((method, path, kwargs))
+        if path == "/me/organization":
+            return {"org_id": "workspace-test"}
+        if path.endswith("/agents"):
+            assert kwargs["json"]["composio_require_approval"] is True
+            return {"agent_id": "finance-teammate"}
+        if path.endswith("/rooms"):
+            assert kwargs["json"]["agent_participants"] == ["finance-teammate"]
+            assert kwargs["json"]["human_participants"] == ["finance-owner", "backup-reviewer"]
+            return {"id": "review-room"}
+        assert path == "/rooms/review-room/messages"
+        payload = kwargs["json"]
+        assert payload["mentions"] == ["finance-teammate"]
+        assert payload["idempotency_key"].startswith("ar-siege-review-")
+        assert f"https://dashboard.example/?approval={action.id}" in payload["content"]
+        assert "high_value_approval" in payload["content"]
+        assert get_db().customers.find_one({"_id": "customer-05"})["name"] in payload["content"]
+        return {"id": "real-message-id"}
+
+    monkeypatch.setattr(oasis, "_call", fake_call)
+    first = oasis.send_review(action.id)
+    second = oasis.send_review(action.id)
+    assert first == second
+    assert first["message_id"] == "real-message-id"
+    assert len(calls) == 4
+    assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"
+    assert get_db().audit_events.count_documents({"status": "executed"}) == 0
+
+
+def test_oasis_failure_cannot_approve_and_retry_reuses_provisioned_resources(monkeypatch):
+    action = pending_action()
+    calls = []
+
+    def fail_send(method, path, **kwargs):
+        calls.append(path)
+        if path == "/me/organization":
+            return {"org_id": "workspace-test"}
+        if path.endswith("/agents"):
+            return {"agent_id": "finance-teammate"}
+        if path.endswith("/rooms"):
+            return {"id": "review-room"}
+        raise oasis.OasisUnavailable("Oasis unavailable")
+
+    monkeypatch.setattr(oasis, "_call", fail_send)
+    for _ in range(2):
+        with pytest.raises(oasis.OasisUnavailable):
+            oasis.send_review(action.id)
+    assert calls.count("/organizations/workspace-test/agents") == 1
+    assert calls.count("/organizations/workspace-test/rooms") == 1
+    assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"
+
+
+def test_unknown_and_resolved_requests_cannot_be_sent(monkeypatch):
+    action = pending_action()
+    with TestClient(app) as client:
+        assert client.post("/api/approvals/unknown/oasis").status_code == 404
+        client.post(f"/api/approvals/{action.id}", json={"approved": False, "reviewer": "human-test"})
+        assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 409
+
+
+def test_context_is_metadata_and_does_not_expose_credentials(monkeypatch):
+    pending_action()
+    monkeypatch.setenv("OASIS_API_KEY", "not-a-real-key")
+    with TestClient(app) as client:
+        response = client.get("/api/approvals/context")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["customers"]["customer-05"]["name"] == get_db().customers.find_one({"_id": "customer-05"})["name"]
+        assert body["invoices"]["invoice-05"]["amount_cents"] == 720000
+        assert body["invoice_count"] == get_db().invoices.count_documents({})
+        assert "not-a-real-key" not in response.text
+        assert body["integrations"][0]["status"] == "local"
+
+
+def test_oasis_external_write_requires_operator_passcode(monkeypatch):
+    action = pending_action()
+    monkeypatch.setenv("OASIS_API_KEY", "fake-workspace-key")
+    calls = []
+    monkeypatch.setattr(oasis, "_call", lambda *args, **kwargs: calls.append(args))
+    with TestClient(app) as client:
+        assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 503
+        monkeypatch.setenv("AR_SIEGE_OPERATOR_TOKEN", "test-only-operator-passcode")
+        assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 403
+        assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "wrong"}).status_code == 403
+        assert not calls
+        assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"
+        monkeypatch.setattr("approval.routes.send_review", lambda action_id: {"url": "https://app.joinoasis.com/rooms/review"})
+        assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "test-only-operator-passcode"}).status_code == 200
+        assert "test-only-operator-passcode" not in client.get("/api/approvals/context").text
+
+
+def test_retry_keeps_delivery_key_but_fresh_memory_run_gets_new_key(monkeypatch):
+    keys = []
+    monkeypatch.setattr(oasis, "_room", lambda: ("same-room", "same-teammate"))
+
+    def fail_delivery(method, path, **kwargs):
+        keys.append(kwargs["json"]["idempotency_key"])
+        raise oasis.OasisUnavailable("network lost after sending")
+
+    monkeypatch.setattr(oasis, "_call", fail_delivery)
+    action = pending_action()
+    for _ in range(2):
+        with pytest.raises(oasis.OasisUnavailable):
+            oasis.send_review(action.id)
+    assert keys[0] == keys[1]
+    get_db.cache_clear()
+    seed()
+    action = pending_action()
+    with pytest.raises(oasis.OasisUnavailable):
+        oasis.send_review(action.id)
+    assert keys[2] != keys[0]
