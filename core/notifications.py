@@ -5,7 +5,7 @@ import secrets
 import smtplib
 import time
 from email.message import EmailMessage
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -47,7 +47,9 @@ def _public_base_url() -> str:
 
 
 RESEND_MAX_ATTEMPTS = 4
-RESEND_TIMEOUT_SECONDS = 15
+RESEND_TIMEOUT_SECONDS = 10
+# Keep every attempt inside Checkout Lab's 45s request timeout.
+RESEND_TOTAL_BUDGET_SECONDS = 25.0
 _RESEND_MAX_BACKOFF_SECONDS = 5.0
 
 
@@ -85,11 +87,17 @@ def _send_resend_email(resend_key: str, recipient: str, subject: str, body: str)
         "Idempotency-Key": f"cartguard-{secrets.token_hex(12)}",
     }
     error = "no response"
-    for attempt in range(RESEND_MAX_ATTEMPTS):
+    deadline = time.monotonic() + RESEND_TOTAL_BUDGET_SECONDS
+    attempts = 0
+    while attempts < RESEND_MAX_ATTEMPTS:
+        remaining = deadline - time.monotonic()
+        if remaining < 1:
+            break
+        attempts += 1
         retry_exc: HTTPError | None = None
         try:
             req = Request("https://api.resend.com/emails", data=payload, headers=headers, method="POST")
-            with urlopen(req, timeout=RESEND_TIMEOUT_SECONDS) as resp:
+            with urlopen(req, timeout=min(RESEND_TIMEOUT_SECONDS, remaining)) as resp:
                 if 200 <= resp.status < 300:
                     return DeliveryStatus.SENT, f"Email delivered via Resend to {recipient}."
                 error = f"HTTP {resp.status}"
@@ -98,11 +106,11 @@ def _send_resend_email(resend_key: str, recipient: str, subject: str, body: str)
             if exc.code != 429 and exc.code < 500:
                 return DeliveryStatus.FAILED, f"Resend email delivery failed: {error}"
             retry_exc = exc
-        except (URLError, TimeoutError, OSError) as exc:
-            error = str(getattr(exc, "reason", None) or exc)
-        if attempt + 1 < RESEND_MAX_ATTEMPTS:
-            time.sleep(_resend_backoff(attempt, retry_exc))
-    return DeliveryStatus.FAILED, f"Resend email delivery failed after {RESEND_MAX_ATTEMPTS} attempts: {error}"
+        except Exception as exc:  # Timeouts, resets and malformed responses are all transient.
+            error = str(getattr(exc, "reason", None) or exc) or type(exc).__name__
+        if attempts < RESEND_MAX_ATTEMPTS:
+            time.sleep(min(_resend_backoff(attempts - 1, retry_exc), max(deadline - time.monotonic() - 1, 0)))
+    return DeliveryStatus.FAILED, f"Resend email delivery failed after {attempts} attempts: {error}"
 
 
 def _send_email_transport(recipient: str, subject: str, body: str) -> tuple[DeliveryStatus, str]:

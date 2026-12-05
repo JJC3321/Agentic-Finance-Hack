@@ -409,6 +409,46 @@ def test_resend_does_not_retry_rejected_recipient_and_reports_reason(monkeypatch
     assert "HTTP 403: You can only send testing emails to your own email address." in detail
 
 
+def test_resend_stays_within_checkout_time_budget(monkeypatch):
+    from core.models import DeliveryStatus
+    from core.notifications import RESEND_TOTAL_BUDGET_SECONDS, _send_email_transport
+
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    clock = [1000.0]
+    monkeypatch.setattr("core.notifications.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("core.notifications.time.sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+
+    def fake_urlopen(request, timeout):
+        clock[0] += timeout
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr("core.notifications.urlopen", fake_urlopen)
+    status, detail = _send_email_transport("buyer@example.com", "Confirm", "Body")
+
+    assert status == DeliveryStatus.FAILED
+    assert clock[0] - 1000.0 <= RESEND_TOTAL_BUDGET_SECONDS
+    assert "timed out" in detail
+
+
+def test_resend_malformed_response_is_a_failed_delivery_not_a_crash(monkeypatch):
+    from http.client import BadStatusLine
+
+    from core.models import DeliveryStatus
+    from core.notifications import _send_email_transport
+
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    monkeypatch.setattr("core.notifications.time.sleep", lambda _: None)
+
+    def fake_urlopen(request, timeout):
+        raise BadStatusLine("garbage")
+
+    monkeypatch.setattr("core.notifications.urlopen", fake_urlopen)
+    status, detail = _send_email_transport("buyer@example.com", "Confirm", "Body")
+
+    assert status == DeliveryStatus.FAILED
+    assert detail.startswith("Resend email delivery failed after")
+
+
 def test_resend_gives_up_after_repeated_network_failures(monkeypatch):
     from urllib.error import URLError
 
