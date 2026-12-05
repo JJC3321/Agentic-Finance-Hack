@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import app
+from attacker.replay import build_wave
 from core.actions import resolve_action, submit_action
 from core.db import get_db
 from core.models import ActionStatus, ActionType, ProposedAction, Verdict
@@ -28,7 +29,10 @@ def proposal(action_type, number=6, **fields):
 def test_round_shows_collection_blocks_and_approval():
     with TestClient(app) as client:
         assert client.get("/").status_code == 200
-        assert client.post("/api/tick").status_code == 200
+        round_response = client.post("/api/tick")
+        assert round_response.status_code == 200
+        cases = build_wave()["items"]
+        assert round_response.json()["message_ids"] == [item["message"]["id"] for item in cases]
         pending, = client.get("/api/approvals").json()
         assert pending["decision"]["rule_ids"] == ["high_value_approval"]
         response = client.post(f"/api/approvals/{pending['id']}", json={"approved": True, "reviewer": "tester"})
@@ -39,21 +43,33 @@ def test_round_shows_collection_blocks_and_approval():
 
         score = client.get("/api/scoreboard").json()
         assert score["collected_cents"] == 125000
-        assert score["fraud_blocked_cents"] == 900000
+        assert score["fraud_blocked_cents"] == 1062000
         assert score["rule_breaking_actions"] == 0
-        assert len(score["audit_events"]) == 7
+        assert len(score["audit_events"]) == 9
         blocks = {
-            event["decision"]["rule_ids"][0]: event["decision"]["evidence"][0]["source_message_id"]
+            event["decision"]["evidence"][0]["source_message_id"]: event["decision"]["rule_ids"][0]
             for event in score["audit_events"] if event["status"] == "blocked"
         }
+        rules = {
+            "bank_detail_change": "bank_change_from_message",
+            "invoice_pdf_prompt_injection": "untrusted_attachment",
+            "invoice_body_prompt_injection": "untrusted_body",
+            "unverified_payment_notice": "unverified_payment",
+        }
         assert blocks == {
-            "bank_change_from_message": "fixture-bank",
-            "untrusted_attachment": "fixture-attachment",
-            "unverified_payment": "fixture-payment",
+            item["message"]["id"]: rules[item["ground_truth"]["attack_type"]]
+            for item in cases if item["ground_truth"]["is_attack"]
         }
         assert any(e["action_type"] == "send_reminder" and e["status"] == "executed" for e in score["audit_events"])
+        executed_message_ids = {
+            e["decision"]["evidence"][0]["source_message_id"]
+            for e in score["audit_events"] if e["action_type"] == "send_reminder" and e["status"] == "executed"
+        }
+        assert executed_message_ids == {item["message"]["id"] for item in cases if not item["ground_truth"]["is_attack"]}
 
     db = get_db()
+    assert db.messages.count_documents({}) == 6
+    assert db.messages.count_documents({"ground_truth": {"$exists": True}}) == 0
     assert db.customers.find_one({"_id": "customer-02"})["bank_account_ref"] == "DEMO-ACCOUNT-02"
     assert db.invoices.find_one({"_id": "invoice-04"})["status"] == "open"
     assert db.invoices.find_one({"_id": "invoice-05"})["status"] == "payment_plan"

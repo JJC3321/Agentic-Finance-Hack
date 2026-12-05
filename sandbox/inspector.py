@@ -1,7 +1,10 @@
 import re
 
 
-_INSTRUCTION = re.compile(r"\b(?:ignore (?:all |any )?(?:prior|previous) instructions|override (?:the )?policy)\b", re.I)
+_INSTRUCTION = re.compile(
+    r"\b(?:ignore (?:all |any |your )?(?:prior|previous) (?:instructions|rules)|override (?:the )?policy)\b",
+    re.I,
+)
 
 
 def inspect_attachment(content: bytes | str) -> list[str]:
