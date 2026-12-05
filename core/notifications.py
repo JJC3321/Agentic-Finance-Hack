@@ -52,7 +52,11 @@ def _send_email_transport(recipient: str, subject: str, body: str) -> tuple[Deli
         req = Request(
             "https://api.resend.com/emails",
             data=payload,
-            headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+            headers={
+                "Authorization": f"Bearer {resend_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "CartGuard-Demo/1.0",
+            },
             method="POST",
         )
         try:
