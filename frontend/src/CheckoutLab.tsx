@@ -16,6 +16,7 @@ import type {
   Verdict,
 } from "./types";
 import { ConfirmationNotice } from "./BuyerConfirmation";
+import { request } from "./api";
 
 export type CheckoutOutcome = {
   actionId: string;
@@ -108,6 +109,7 @@ export default function CheckoutLab({
   onReview: (actionId: string) => void;
 }) {
   const [checkout, setCheckout] = useState<CheckoutRequest>(defaultCheckout);
+  const [defaultEmail, setDefaultEmail] = useState(defaultCheckout.buyer_email);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<CheckoutOutcome | null>(null);
   const [error, setError] = useState("");
@@ -115,6 +117,27 @@ export default function CheckoutLab({
   const notification =
     notifications.find((item) => item.action_id === outcome?.actionId) ||
     outcome?.notification;
+
+  useEffect(() => {
+    if (demo) return;
+    const controller = new AbortController();
+    request<{ buyer_email: string | null }>("/api/checkout/defaults", {
+      signal: controller.signal,
+    })
+      .then(({ buyer_email }) => {
+        if (!buyer_email) return;
+        setDefaultEmail(buyer_email);
+        setCheckout((current) =>
+          current.buyer_email === defaultCheckout.buyer_email
+            ? { ...current, buyer_email }
+            : current,
+        );
+      })
+      .catch(() => {
+        /* Keep the built-in placeholder email. */
+      });
+    return () => controller.abort();
+  }, [demo]);
 
   useEffect(() => {
     setOutcome((current) => {
@@ -180,10 +203,11 @@ export default function CheckoutLab({
               key={preset.name}
               disabled={busy}
               aria-pressed={
-                JSON.stringify(checkout) === JSON.stringify(preset.checkout)
+                JSON.stringify(checkout) ===
+                JSON.stringify({ ...preset.checkout, buyer_email: defaultEmail })
               }
               onClick={() => {
-                setCheckout({ ...preset.checkout });
+                setCheckout({ ...preset.checkout, buyer_email: defaultEmail });
                 setError("");
               }}
             >

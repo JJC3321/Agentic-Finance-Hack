@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from core.actions import submit_action
 from core.agent_detector import detect_agent_checkout
-from core.notifications import public_confirmation, send_buyer_confirmation
+from core.notifications import default_buyer_email, public_confirmation, send_buyer_confirmation
 from core.db import document, get_db, load
 from core.models import (
     ActionRecord, ActionType, Attachment, Channel, Customer, Invoice,
@@ -257,7 +257,7 @@ def evaluate_custom_checkout(
         effective_phone = cleaned_phone or existing_customer.get("contact_phone")
     else:
         customer_id = f"buyer-custom-{slug}"
-        effective_email = cleaned_email or f"judge-{slug}@cartguard.example"
+        effective_email = cleaned_email or default_buyer_email() or f"judge-{slug}@cartguard.example"
         effective_phone = cleaned_phone
         customer = Customer(
             id=customer_id,

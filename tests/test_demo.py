@@ -345,6 +345,109 @@ def test_agent_checkout_sends_email_via_resend(monkeypatch):
     assert "https://cartguard.example/?confirmation=" in payload["text"]
 
 
+def _resend_http_error(code, message, retry_after=None):
+    from email.message import Message
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+    body = BytesIO(json.dumps({"statusCode": code, "message": message}).encode())
+    return HTTPError("https://api.resend.com/emails", code, message, headers, body)
+
+
+def test_resend_retries_rate_limits_and_transient_errors_with_one_idempotency_key(monkeypatch):
+    from core.models import DeliveryStatus
+    from core.notifications import _send_email_transport
+
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    sleeps = []
+    monkeypatch.setattr("core.notifications.time.sleep", sleeps.append)
+    outcomes = [
+        _resend_http_error(429, "Too many requests", retry_after="1"),
+        TimeoutError("timed out"),
+        _resend_http_error(502, "Bad gateway"),
+        SimpleNamespace(status=200),
+    ]
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        requests.append(request)
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return nullcontext(outcome)
+
+    monkeypatch.setattr("core.notifications.urlopen", fake_urlopen)
+    status, detail = _send_email_transport("buyer@example.com", "Confirm", "Body")
+
+    assert status == DeliveryStatus.SENT
+    assert detail == "Email delivered via Resend to buyer@example.com."
+    assert len(requests) == 4
+    assert len({r.get_header("Idempotency-key") for r in requests}) == 1
+    assert sleeps == [1.0, 1.0, 2.0]
+
+
+def test_resend_does_not_retry_rejected_recipient_and_reports_reason(monkeypatch):
+    from core.models import DeliveryStatus
+    from core.notifications import _send_email_transport
+
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    monkeypatch.setattr("core.notifications.time.sleep", lambda _: pytest.fail("should not retry"))
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request)
+        raise _resend_http_error(403, "You can only send testing emails to your own email address.")
+
+    monkeypatch.setattr("core.notifications.urlopen", fake_urlopen)
+    status, detail = _send_email_transport("buyer@cartguard.example", "Confirm", "Body")
+
+    assert status == DeliveryStatus.FAILED
+    assert len(calls) == 1
+    assert "HTTP 403: You can only send testing emails to your own email address." in detail
+
+
+def test_resend_gives_up_after_repeated_network_failures(monkeypatch):
+    from urllib.error import URLError
+
+    from core.models import DeliveryStatus
+    from core.notifications import RESEND_MAX_ATTEMPTS, _send_email_transport
+
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    monkeypatch.setattr("core.notifications.time.sleep", lambda _: None)
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request)
+        raise URLError("connection reset")
+
+    monkeypatch.setattr("core.notifications.urlopen", fake_urlopen)
+    status, detail = _send_email_transport("buyer@example.com", "Confirm", "Body")
+
+    assert status == DeliveryStatus.FAILED
+    assert len(calls) == RESEND_MAX_ATTEMPTS
+    assert detail == f"Resend email delivery failed after {RESEND_MAX_ATTEMPTS} attempts: connection reset"
+
+
+def test_checkout_without_email_uses_configured_demo_inbox(monkeypatch):
+    monkeypatch.setenv("CARTGUARD_DEFAULT_BUYER_EMAIL", "owner@example.com")
+    with TestClient(app) as client:
+        assert client.get("/api/checkout/defaults").json() == {"buyer_email": "owner@example.com"}
+        response = client.post("/api/checkout/test", json={
+            "item": "Demo headphones",
+            "amount": 20,
+            "buyer_cap": 25,
+            "buyer_name": "Inbox Default Buyer",
+            "notify_channel": "email",
+            "agent_detected": True,
+        })
+
+    assert response.status_code == 200
+    assert response.json()["notification"]["recipient_email"] == "owner@example.com"
+
+
 def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
     with TestClient(app) as client:
         res = client.post("/api/checkout/test", json={
