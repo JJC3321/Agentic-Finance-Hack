@@ -123,6 +123,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [operatorToken, setOperatorToken] = useState("");
+  const [oasisNotice, setOasisNotice] = useState("");
   const [lastSync, setLastSync] = useState(new Date());
   const [refresh, setRefresh] = useState(0);
   const [approvalId, setApprovalId] = useState(
@@ -240,6 +241,8 @@ export default function App() {
   const selected =
     data.events.find((item) => item.id === selectedId) || filtered[0];
   const blocked = data.events.filter((item) => item.verdict === "blocked");
+  const latestRecheck = data.events.find((item) => item.policyRecheck);
+  const oasisReady = source === "live" && Boolean(data.oasis?.ready);
   const progress = Math.min(
     100,
     (data.metrics.collected / Math.max(1, data.metrics.totalReceivable)) * 100,
@@ -261,17 +264,25 @@ export default function App() {
             }),
           },
         );
-        if (result.status === "blocked") {
-          setData(await loadDashboard());
-          setApprovalOpen(false);
-          setNotice(
-            "Policy re-check blocked this action. No change was executed.",
-          );
-          return;
+        const updated = await loadDashboard();
+        setData(updated);
+        const reviewed = updated.events.find(
+          (event) => event.actionId === item.id && event.policyRecheck,
+        );
+        if (reviewed) {
+          setSelectedId(reviewed.id);
+          setFilter("all");
+          setQuery("");
+          setTab("Audit trail");
         }
-        setData(await loadDashboard());
         setApprovalOpen(false);
-        setNotice(`Human decision saved: ${decision}.`);
+        setNotice(
+          result.status === "blocked"
+            ? "Human approved → policy recheck blocked execution. No change was made."
+            : decision === "approved"
+              ? "Human approved → policy recheck passed → execution authorized."
+              : "Human denied. No action was executed.",
+        );
         return;
       }
       setData((previous) => ({
@@ -310,13 +321,11 @@ export default function App() {
   }
 
   async function routeOasis(item: Approval) {
+    if (!oasisReady || !operatorToken) return;
     setBusy(true);
     setError("");
+    setOasisNotice("");
     try {
-      if (source === "demo")
-        throw new Error(
-          "Demo mode cannot contact Oasis. Use the clearly labeled local demo decision below, or connect the backend.",
-        );
       const result = await request<{ url: string }>(
         `/api/approvals/${encodeURIComponent(item.id)}/oasis`,
         {
@@ -337,7 +346,11 @@ export default function App() {
         "Review request delivered to Oasis. Waiting for a human decision.",
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Oasis unreachable");
+      setOasisNotice(
+        err instanceof Error && err.message.includes("passcode")
+          ? "Check your operator passcode, or use the local human decision below. Nothing has executed."
+          : "Oasis is temporarily unavailable. Nothing has executed; use the local human decision below or retry.",
+      );
     } finally {
       setBusy(false);
     }
@@ -597,6 +610,87 @@ export default function App() {
               <span>{data.metrics.actions} actions evaluated</span>
             </Metric>
           </div>
+
+          <section className="integration-strip" aria-label="Integration modes">
+            {data.integrations.map((integration) => {
+              const status =
+                source === "demo"
+                  ? "Simulated"
+                  : source !== "live"
+                    ? "Offline"
+                    : integration.status === "connected"
+                      ? integration.name === "Oasis"
+                        ? "Handoff delivered"
+                        : "Live database"
+                      : integration.name === "MongoDB"
+                        ? "Local memory"
+                        : integration.name === "Oasis"
+                          ? data.oasis?.ready
+                            ? "Ready · not yet sent"
+                            : "Local approval"
+                          : integration.status === "configured"
+                            ? "Configured · unverified"
+                            : "Quarantine fallback";
+              return (
+                <div
+                  className={`integration-mode ${source === "live" && integration.status === "connected" ? "verified" : "fallback"}`}
+                  key={integration.name}
+                >
+                  <span className="dot" />
+                  <div>
+                    <strong>
+                      {integration.name} <span>{status}</span>
+                    </strong>
+                    <p>
+                      {source === "demo"
+                        ? "Simulated only; no external service is called."
+                        : source === "offline"
+                          ? "Live backend is unavailable; showing the last synchronized state."
+                          : integration.detail}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+
+          {latestRecheck && (
+            <section
+              className={`recheck-banner ${latestRecheck.policyRecheck}`}
+              aria-label="Execution-time policy recheck"
+            >
+              <ShieldCheck size={26} />
+              <div>
+                <strong>
+                  {latestRecheck.policyRecheck === "authorized"
+                    ? "Human approval was not the final gate."
+                    : "Human approval could not override policy."}
+                </strong>
+                <p>
+                  Human approved <ArrowRight size={14} /> Policy rechecked{" "}
+                  <ArrowRight size={14} />{" "}
+                  {latestRecheck.policyRecheck === "authorized"
+                    ? "Execution authorized"
+                    : "Execution blocked"}
+                </p>
+                <span>
+                  {latestRecheck.customer} · {latestRecheck.invoice} ·{" "}
+                  {latestRecheck.actor}
+                </span>
+              </div>
+              <button
+                className="button secondary"
+                onClick={() => {
+                  setSelectedId(latestRecheck.id);
+                  setFilter("all");
+                  setQuery("");
+                  setTab("Audit trail");
+                }}
+              >
+                Inspect recheck evidence <ArrowRight size={14} />
+              </button>
+            </section>
+          )}
 
           <section className="dashboard-grid">
             <div className="left-column">
@@ -1007,12 +1101,17 @@ export default function App() {
                       <Globe2 size={16} />
                       {approval.oasisStatus === "sent"
                         ? "Delivered to Oasis"
-                        : "Route through your Oasis teammate"}
+                        : oasisReady
+                          ? "Route through your Oasis teammate"
+                          : "Local human review is ready"}
                     </strong>
                     <p>
                       {approval.oasisStatus === "sent"
                         ? "The action stays paused while your finance owner reviews."
-                        : "Send the context and evidence to the human approval room."}
+                        : source === "demo"
+                          ? "This is a simulation. No external review or financial action will be sent."
+                          : data.oasis?.detail ||
+                            "Local human review is available once the live backend connects."}
                     </p>
                   </div>
                   {approval.oasisUrl ? (
@@ -1028,19 +1127,28 @@ export default function App() {
                   ) : (
                     <button
                       className="button secondary"
-                      disabled={busy || approval.oasisStatus === "sent"}
+                      disabled={
+                        busy ||
+                        !oasisReady ||
+                        !operatorToken ||
+                        approval.oasisStatus === "sent"
+                      }
                       onClick={() => void routeOasis(approval)}
                     >
                       {busy
                         ? "Sending…"
                         : approval.oasisStatus === "sent"
                           ? "Sent"
-                          : "Send to Oasis"}
+                          : source === "demo"
+                            ? "Simulation only"
+                            : !oasisReady
+                              ? "Oasis not connected"
+                              : "Send to Oasis"}
                       <ArrowUpRight size={13} />
                     </button>
                   )}
                 </div>
-                {source !== "demo" && approval.oasisStatus !== "sent" && (
+                {oasisReady && approval.oasisStatus !== "sent" && (
                   <label className="operator-passcode">
                     Oasis operator passcode
                     <input
@@ -1051,6 +1159,12 @@ export default function App() {
                       placeholder="Required when Oasis is configured"
                     />
                   </label>
+                )}
+                {oasisNotice && (
+                  <div className="fallback-notice" role="status">
+                    <ShieldCheck size={16} />
+                    <span>{oasisNotice}</span>
+                  </div>
                 )}
                 {error && (
                   <div className="error-box" role="alert">

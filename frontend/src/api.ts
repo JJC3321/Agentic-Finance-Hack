@@ -37,6 +37,7 @@ type RawEvent = {
   status: string;
   actor: string;
   created_at: string;
+  execution_authorized: boolean;
   decision: Decision;
 };
 type Context = {
@@ -52,6 +53,7 @@ type Context = {
     string,
     { url?: string; status: "sent" | "unavailable" }
   >;
+  oasis: NonNullable<Dashboard["oasis"]>;
 };
 const actionLabels: Record<string, string> = {
   send_reminder: "Send payment reminder",
@@ -139,8 +141,20 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
     request<Action[]>("/api/approvals", { signal }),
     request<Context>("/api/approvals/context", { signal }),
   ]);
+  const pendingIds = new Set(
+    score.audit_events
+      .filter((event) => event.status === "pending")
+      .map((event) => event.action_id),
+  );
   const events: AuditEvent[] = score.audit_events.map((event) => {
     const action = context.actions[event.action_id];
+    const policyRecheck = pendingIds.has(event.action_id)
+      ? event.status === "executed" && event.execution_authorized
+        ? ("authorized" as const)
+        : event.status === "blocked"
+          ? ("blocked" as const)
+          : undefined
+      : undefined;
     const verdict: Verdict =
       event.status === "rejected"
         ? "info"
@@ -155,17 +169,22 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
       id: event.id,
       timestamp: event.created_at,
       actor: event.actor,
+      actionId: event.action_id,
+      policyRecheck,
       verdict,
-      title:
-        event.status === "rejected"
+      title: policyRecheck
+        ? `Policy recheck ${policyRecheck === "authorized" ? "passed" : "blocked execution"} · ${actionLabels[event.action_type] || sentence(event.action_type)}`
+        : event.status === "rejected"
           ? "Human denied requested action"
           : verdict === "blocked"
             ? blockedLabels[event.decision.rule_ids[0]] ||
               `${actionLabels[event.action_type] || sentence(event.action_type)} blocked`
             : `${actionLabels[event.action_type] || sentence(event.action_type)}${verdict === "escalated" ? " needs a human" : event.status === "executed" ? " · Executed" : ""}`,
-      description: event.decision.evidence
-        .map((entry) => entry.detail)
-        .join(" "),
+      description:
+        (policyRecheck
+          ? `Human approved → current policy rechecked → ${policyRecheck === "authorized" ? "execution authorized" : "execution blocked"}. `
+          : "") +
+        event.decision.evidence.map((entry) => entry.detail).join(" "),
       rule: event.decision.rule_ids.map(sentence).join(" · "),
       customer: action
         ? context.customers[action.proposal.customer_id]?.name ||
@@ -177,7 +196,26 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
         : action && context.invoices[action.proposal.invoice_id]
           ? context.invoices[action.proposal.invoice_id].amount_cents / 100
           : undefined,
-      evidence: evidenceFor(event.decision),
+      evidence: [
+        ...(policyRecheck
+          ? [
+              { label: "Human reviewer", value: event.actor, trusted: true },
+              {
+                label: "Execution-time policy",
+                value: `Rechecked against current records · ${event.decision.rule_ids.map(sentence).join(" · ")}`,
+                trusted: true,
+              },
+              {
+                label: "Execution authorized",
+                value: event.execution_authorized
+                  ? "Yes — human approval plus policy recheck"
+                  : "No — policy still blocks this action",
+                trusted: true,
+              },
+            ]
+          : []),
+        ...evidenceFor(event.decision),
+      ],
       kind: event.action_type,
     };
   });
@@ -213,5 +251,6 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
       totalReceivable: context.total_receivable_cents / 100,
     },
     integrations: context.integrations,
+    oasis: context.oasis,
   };
 }

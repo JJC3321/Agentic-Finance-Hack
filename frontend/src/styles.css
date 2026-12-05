@@ -2469,6 +2469,128 @@ main {
     bottom: 15px;
   }
 }
+.integration-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.integration-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #e0e5d9;
+  border-radius: 8px;
+  background: #f9faf6;
+  min-width: 0;
+}
+.integration-mode .dot {
+  margin-top: 6px;
+  background: #b18e47;
+  flex-shrink: 0;
+}
+.integration-mode.verified .dot {
+  background: #658d49;
+}
+.integration-mode strong {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  color: #344c32;
+}
+.integration-mode strong span {
+  font-weight: 500;
+  color: #7d622f;
+}
+.integration-mode.verified strong span {
+  color: #426d38;
+}
+.integration-mode p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #627154;
+  margin-top: 6px;
+}
+.projector .integration-mode strong {
+  font-size: 16px;
+}
+.projector .integration-mode p {
+  font-size: 14px;
+}
+@media (max-width: 1000px) {
+  .integration-strip {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 720px) {
+  .app .integration-mode strong {
+    font-size: 14px;
+  }
+  .app .integration-mode p {
+    font-size: 12px;
+  }
+}
+.recheck-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  margin-bottom: 22px;
+  border: 1px solid #b9cda4;
+  border-radius: 9px;
+  background: #edf4e4;
+  color: #37522b;
+}
+.recheck-banner.blocked {
+  background: #fcf1e9;
+  border-color: #ddb79c;
+  color: #875132;
+}
+.recheck-banner strong {
+  font-size: 16px;
+}
+.recheck-banner p {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  margin: 8px 0;
+}
+.recheck-banner span {
+  font-size: 12px;
+}
+.recheck-banner > .button {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.projector .recheck-banner strong {
+  font-size: 22px;
+}
+.projector .recheck-banner p {
+  font-size: 18px;
+}
+.projector .recheck-banner span {
+  font-size: 14px;
+}
+@media (max-width: 720px) {
+  .recheck-banner {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: 16px;
+  }
+  .recheck-banner > .button {
+    margin-left: 0;
+  }
+  .app .recheck-banner strong {
+    font-size: 16px;
+  }
+  .app .recheck-banner p {
+    font-size: 14px;
+  }
+}
 .operator-passcode {
   display: flex;
   flex-direction: column;
@@ -2488,6 +2610,18 @@ main {
 }
 .operator-passcode input::placeholder {
   color: #b0bba5;
+}
+.fallback-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  margin-top: 14px;
+  border-radius: 7px;
+  background: #eef4e7;
+  color: #48613b;
+  font-size: 14px;
+  line-height: 1.6;
 }
 .approval-picker {
   display: flex;

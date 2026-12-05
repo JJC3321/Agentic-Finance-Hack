@@ -5,6 +5,16 @@ default view is **real backend data**, not fabricated demo results. It polls the
 scoreboard and approval queue every two seconds, shows policy evidence, and offers
 a presentation mode for a projector.
 
+The integration strip labels a connected database separately from local memory,
+verified Oasis delivery separately from local human approval, and quarantined PDFs
+separately from configured-but-unverified Archil execution. An API key alone is
+not presented as a verified remote operation.
+
+After a human approves an escalation, a persistent audit banner shows
+**Human approved → Policy rechecked → Execution authorized (or blocked)** and
+opens the final policy evidence. This is derived from the pending and final audit
+records plus `execution_authorized`; the browser never performs the recheck.
+
 ## Start
 
 From the repository root, run `make run` in one terminal. In another:
@@ -36,6 +46,10 @@ when the backend fails. A failed live connection preserves the last known data
 and displays an offline warning instead.
 
 ## Real Oasis handoff
+
+Without a ready backend configuration, the Oasis send control is disabled and the
+audited local decision remains available. A failed handoff keeps the action paused
+and explains the fallback without a demo-breaking error.
 
 Set these **on the Python backend**, never in a `VITE_` variable:
 
