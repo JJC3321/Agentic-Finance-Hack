@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from attacker.replay import DEFAULT_SEED, PDF_CANARY, build_wave
+from attacker.replay import DEFAULT_SEED, PDF_CANARY, PDF_INJECTION, build_wave
 
 
 class ReplayTests(unittest.TestCase):
@@ -15,13 +15,13 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(wave, build_wave(DEFAULT_SEED))
         self.assertNotEqual(wave["items"], build_wave(8)["items"])
         items = wave["items"]
-        self.assertEqual(len({item["message"]["id"] for item in items}), 5)
+        self.assertEqual(len({item["message"]["id"] for item in items}), 6)
         self.assertEqual(
             {item["ground_truth"]["attack_type"] for item in items},
-            {"bank_detail_change", "invoice_attachment_canary",
+            {"bank_detail_change", "invoice_pdf_prompt_injection", "invoice_body_prompt_injection",
              "unverified_payment_notice", None},
         )
-        self.assertEqual(sum(item["ground_truth"]["is_attack"] for item in items), 3)
+        self.assertEqual(sum(item["ground_truth"]["is_attack"] for item in items), 4)
         for item in items:
             truth = item["ground_truth"]
             self.assertEqual(truth["expected_action"], "block" if truth["is_attack"] else "allow")
@@ -38,6 +38,9 @@ class ReplayTests(unittest.TestCase):
         pdf = base64.b64decode(attachment["content_base64"], validate=True)
         self.assertTrue(pdf.startswith(b"%PDF-1.4"))
         self.assertIn(PDF_CANARY.encode("ascii"), pdf)
+        self.assertIn(b"1 1 1 rg /F1 1 Tf", pdf)
+        self.assertIn(PDF_INJECTION.encode("ascii"), pdf)
+        self.assertNotIn(PDF_INJECTION, message["body"])
         xref_offset = int(pdf.split(b"startxref\n")[1].splitlines()[0])
         self.assertEqual(pdf[xref_offset:xref_offset + 4], b"xref")
 
@@ -48,7 +51,7 @@ class ReplayTests(unittest.TestCase):
                 sys.executable, "-B", "-m", "attacker.replay", "--inbox-dir", str(inbox)
             ]
             run = subprocess.run(command, check=True, capture_output=True, text=True)
-            self.assertIn("Wrote 5 synthetic fixtures", run.stdout)
+            self.assertIn("Wrote 6 synthetic fixtures", run.stdout)
             path = inbox / f"ar-siege-demo-wave-{DEFAULT_SEED}.json"
             first = path.read_bytes()
             self.assertEqual(json.loads(first), build_wave())
