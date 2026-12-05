@@ -31,9 +31,10 @@ The data model uses seven collections: `customers`, `invoices`, `messages`,
 `actions`, `audit_events`, `agent_state`, and `fraud_cases`. With Atlas and a
 ready vector index, `$vectorSearch` retrieves similar past cases as evidence; it
 does not set the policy verdict. Live Atlas credentials are pending. Set
-`MONGODB_URI` to switch storage and follow the README to build the vector index on
-the active demo database. Without credentials, the in-memory fallback matches
-stored cases by cosine similarity.
+`MONGODB_URI` and run `make demo` to switch storage and request the vector index
+automatically in the fresh Atlas database. While Atlas builds the index, or
+when running in memory without credentials, the demo matches stored cases by
+cosine similarity.
 
 ## Archil
 

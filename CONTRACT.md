@@ -5,8 +5,9 @@ Run `make run` (Python 3.10+; port 8000), then open http://127.0.0.1:8000.
 Set `MONGODB_URI` for persistent MongoDB, optionally `MONGODB_DATABASE` (default `ar_siege_demo`).
 Without it, each process gets its own in-memory MongoDB mock. Optional
 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` are reserved for integrations; stubs are deterministic.
-With Atlas, run `make vector-index` once on the demo database to seed case vectors
-and request the index. Until results are available, the gate uses local cosine.
+With Atlas, `make demo` seeds case vectors and requests the index automatically.
+For `make run`, use `make vector-index` on the configured database. Until results
+are available, the gate uses local cosine.
 For live Archil inspection, install `sandbox/requirements.txt` in the app's virtual
 environment and set `ARCHIL_API_KEY`. Without it, PDFs are quarantined and blocked.
 
