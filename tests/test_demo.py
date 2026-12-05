@@ -1,7 +1,9 @@
+import asyncio
 from base64 import b64decode
 from collections import Counter
 from datetime import date, timedelta
 from threading import Barrier
+from time import monotonic
 
 import pytest
 from fastapi.testclient import TestClient
@@ -159,6 +161,36 @@ def test_both_pdf_data_urls_reach_archil_in_parallel_and_audit_the_findings(monk
             evidence = event["decision"]["evidence"][0]
             assert "Archil PDF inspection" in evidence["detail"]
             assert evidence["observed"] == "hidden_instruction: Hidden directive detected."
+
+
+def test_archil_slower_than_dashboard_timeout_finishes_before_first_tick(monkeypatch):
+    calls = []
+
+    async def slow_archil(pdf, trusted, api_key, region, timeout_seconds):
+        await asyncio.sleep(10.1)
+        calls.append(pdf)
+        return {
+            "red_flags": [{"type": "hidden_instruction", "evidence": "Delayed finding.", "severity": "high"}],
+        }
+
+    monkeypatch.setenv("ARCHIL_API_KEY", "test-only")
+    monkeypatch.setattr("sandbox.inspector._run_archil", slow_archil)
+    startup = monotonic()
+    with TestClient(app) as client:
+        assert monotonic() - startup > 10
+        assert len(calls) == 2
+        assert client.get("/").status_code == 200
+        start_tick = monotonic()
+        response = client.post("/api/tick")
+        assert monotonic() - start_tick < 10
+        assert response.status_code == 200
+        assert len(calls) == 2
+        events = client.get("/api/scoreboard").json()["audit_events"]
+        assert [
+            event["decision"]["evidence"][0]["observed"]
+            for event in events
+            if "untrusted_attachment" in event["decision"]["rule_ids"]
+        ] == ["hidden_instruction: Delayed finding."] * 2
 
 
 @pytest.mark.parametrize("recipient", ["outsider@unverified.example", "a@b@customer06.example", None])
