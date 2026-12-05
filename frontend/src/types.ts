@@ -1,4 +1,36 @@
 export type Verdict = "allowed" | "blocked" | "escalated" | "info";
+export type AgentDetection = {
+  agent_detected: boolean;
+  agent_confidence: number;
+  agent_signals: string[];
+};
+export type BuyerNotification = AgentDetection & {
+  id: string;
+  action_id: string;
+  order_id: string;
+  buyer_name: string;
+  item_name: string;
+  quantity: number;
+  amount_cents: number;
+  channel: "email" | "sms" | "both";
+  recipient_email: string | null;
+  recipient_phone: string | null;
+  subject: string;
+  status: "sent" | "confirmed" | "denied";
+  delivery_status: "preview" | "sent" | "failed";
+  delivery_detail: string;
+};
+// Only the private, token-bound customer endpoint returns decision capabilities.
+export type BuyerConfirmation = BuyerNotification & {
+  quantity: number;
+  token: string;
+  message: string;
+  confirmation_url: string;
+  confirm_url: string;
+  deny_url: string;
+  confirm_api_url: string;
+  deny_api_url: string;
+};
 export type CheckoutRequest = {
   item: string;
   amount: number;
@@ -7,6 +39,14 @@ export type CheckoutRequest = {
   max_quantity: number;
   order_note: string;
   duplicate_of_existing: boolean;
+  buyer_name: string;
+  buyer_email: string;
+  buyer_phone: string;
+  notify_channel: "email" | "sms" | "both";
+  user_agent: string;
+  checkout_latency_ms: number;
+  headless_browser: boolean;
+  automation_headers: string[];
 };
 export type CheckoutResponse = {
   order_id: string;
@@ -24,6 +64,8 @@ export type CheckoutResponse = {
     expected?: string | null;
   }[];
   executed: boolean;
+  agent_detection: AgentDetection;
+  notification: BuyerNotification | null;
 };
 export type Evidence = { label: string; value: string; trusted?: boolean };
 export type AuditEvent = {
@@ -55,6 +97,8 @@ export type Approval = {
   oasisStatus?: "not_sent" | "sent" | "unavailable";
   oasisUrl?: string;
   evidence: Evidence[];
+  notification?: BuyerNotification;
+  requiresBuyerConfirmation?: boolean;
 };
 export type Dashboard = {
   runId: string;
@@ -62,6 +106,7 @@ export type Dashboard = {
   startedAt: string;
   events: AuditEvent[];
   approvals: Approval[];
+  notifications: BuyerNotification[];
   metrics: {
     collected: number;
     fraudBlocked: number;

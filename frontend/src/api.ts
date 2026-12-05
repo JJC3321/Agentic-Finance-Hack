@@ -1,6 +1,7 @@
 import type {
   Approval,
   AuditEvent,
+  BuyerNotification,
   CheckoutRequest,
   CheckoutResponse,
   Dashboard,
@@ -33,6 +34,7 @@ type Action = {
     quantity?: number;
     requested_amount_cents?: number;
     buyer_cap_cents?: number;
+    agent_detected?: boolean;
   };
   decision: Decision;
 };
@@ -60,6 +62,7 @@ type Context = {
     { url?: string; status: "sent" | "unavailable" }
   >;
   oasis: NonNullable<Dashboard["oasis"]>;
+  buyer_notifications: Record<string, BuyerNotification>;
 };
 const actionLabels: Record<string, string> = {
   capture_payment: "Capture agent purchase",
@@ -130,6 +133,7 @@ export const emptyDashboard: Dashboard = {
   startedAt: new Date().toISOString(),
   events: [],
   approvals: [],
+  notifications: [],
   metrics: {
     collected: 0,
     fraudBlocked: 0,
@@ -249,6 +253,10 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
     oasisStatus: context.oasis_requests[action.id]?.status || "not_sent",
     oasisUrl: context.oasis_requests[action.id]?.url,
     evidence: evidenceFor(action.decision),
+    notification: context.buyer_notifications?.[action.id],
+    requiresBuyerConfirmation:
+      Boolean(context.buyer_notifications?.[action.id]) ||
+      Boolean(action.proposal.agent_detected),
   }));
   return {
     runId: "CARTGUARD",
@@ -256,6 +264,7 @@ export async function loadDashboard(signal?: AbortSignal): Promise<Dashboard> {
     startedAt: events.at(-1)?.timestamp || new Date().toISOString(),
     events,
     approvals,
+    notifications: Object.values(context.buyer_notifications || {}),
     metrics: {
       collected: score.collected_cents / 100,
       fraudBlocked: score.fraud_blocked_cents / 100,

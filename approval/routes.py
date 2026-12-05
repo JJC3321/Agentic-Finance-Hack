@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 
 from core.actions import resolve_action
 from core.db import get_db, load
-from core.models import ActionRecord, ActionStatus, BuyerConfirmation
+from core.models import ActionRecord, ActionStatus
+from core.notifications import public_confirmation
 from approval.oasis import OasisUnavailable, send_review
 from sandbox.inspector import GUEST_FLAGS, PDF_DATA_PREFIX, _demo_findings
 
@@ -74,7 +75,7 @@ def dashboard_context():
         "action_count": db.actions.count_documents({}),
         "blocked_count": db.actions.count_documents({"status": "blocked", "decision.fraud_amount": {"$gt": 0}}),
         "oasis_requests": oasis_requests,
-        "buyer_notifications": {row["action_id"]: load(BuyerConfirmation, row) for row in db.buyer_notifications.find()},
+        "buyer_notifications": {row["action_id"]: public_confirmation(row) for row in db.buyer_notifications.find()},
         "oasis": {"ready": oasis_ready, "detail": oasis_detail},
         "integrations": [
             {"name": "MongoDB", "status": "connected" if os.getenv("MONGODB_URI") else "local", "detail": "Connected database stores this audit" if os.getenv("MONGODB_URI") else "Local in-memory store; resets on restart. Not Atlas."},
@@ -105,6 +106,17 @@ def route_to_oasis(action_id: str, handoff: OasisHandoff | None = None):
 
 @router.post("/{action_id}", response_model=ActionRecord)
 def review_action(action_id: str, review: Review):
+    if review.approved:
+        db = get_db()
+        action = db.actions.find_one({"_id": action_id})
+        if action and (
+            action.get("proposal", {}).get("agent_detected")
+            or db.buyer_notifications.find_one({"action_id": action_id})
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Customer confirmation is required. A merchant review cannot approve on the customer's behalf; the customer must use their private email/SMS confirmation link.",
+            )
     try:
         return resolve_action(action_id, approved=review.approved, reviewer=review.reviewer)
     except KeyError:

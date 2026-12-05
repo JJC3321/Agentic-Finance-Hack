@@ -235,3 +235,57 @@ def test_retry_keeps_delivery_key_but_fresh_memory_run_gets_new_key(monkeypatch)
     with pytest.raises(oasis.OasisUnavailable):
         oasis.send_review(action.id)
     assert keys[2] != keys[0]
+
+
+def test_merchant_cannot_substitute_for_customer_confirmation():
+    with TestClient(app) as client:
+        checkout = client.post("/api/checkout/test", json={
+            "item": "Customer-confirmed headphones", "amount": 149, "buyer_cap": 200,
+            "buyer_email": "buyer@cartguard.example", "user_agent": "OpenAI-Operator/1.0",
+        }).json()
+        assert checkout["status"] == "pending"
+        action_id = checkout["action_id"]
+        response = client.post(f"/api/approvals/{action_id}", json={
+            "approved": True, "reviewer": "customer:email:spoofed-reviewer",
+        })
+        assert response.status_code == 409
+        assert "Customer confirmation is required" in response.json()["detail"]
+        assert get_db().actions.find_one({"_id": action_id})["status"] == "pending"
+        assert get_db().invoices.find_one({"_id": checkout["order_id"]})["status"] == "open"
+        token = get_db().buyer_notifications.find_one({"action_id": action_id})["token"]
+        response = client.post(f"/api/confirmations/{token}/confirm")
+        assert response.status_code == 200
+        assert response.json()["action"]["status"] == "executed"
+
+
+def test_merchant_can_still_stop_a_purchase_waiting_for_customer():
+    with TestClient(app) as client:
+        checkout = client.post("/api/checkout/test", json={
+            "item": "Purchase merchant stopped", "amount": 149, "buyer_cap": 200,
+            "buyer_email": "buyer@cartguard.example", "agent_detected": True,
+        }).json()
+        action_id = checkout["action_id"]
+        assert client.post(f"/api/approvals/{action_id}", json={
+            "approved": False, "reviewer": "merchant-test",
+        }).json()["status"] == "rejected"
+        token = get_db().buyer_notifications.find_one({"action_id": action_id})["token"]
+        assert client.get(f"/api/confirmations/{token}").json()["status"] == "denied"
+        assert client.post(f"/api/confirmations/{token}/confirm").status_code == 409
+        assert get_db().invoices.find_one({"_id": checkout["order_id"]})["status"] == "open"
+
+
+def test_merchant_context_never_exposes_private_customer_decision_capabilities():
+    with TestClient(app) as client:
+        checkout = client.post("/api/checkout/test", json={
+            "item": "Private customer confirmation", "amount": 149, "buyer_cap": 200,
+            "buyer_email": "buyer@cartguard.example", "agent_detected": True,
+        }).json()
+        notification = get_db().buyer_notifications.find_one({"action_id": checkout["action_id"]})
+        response = client.get("/api/approvals/context")
+        public = response.json()["buyer_notifications"][checkout["action_id"]]
+        assert public["status"] == "sent"
+        assert public["recipient_email"] == "buyer@cartguard.example"
+        assert not {"token", "message", "confirmation_url", "confirm_url", "deny_url", "confirm_api_url", "deny_api_url"}.intersection(public)
+        assert notification["token"] not in response.text
+        private = client.get(f"/api/confirmations/{notification['token']}").json()
+        assert private["token"] == notification["token"]

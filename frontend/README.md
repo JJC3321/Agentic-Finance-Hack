@@ -56,6 +56,31 @@ The browser displays the server's verdict and evidence without deciding policy.
 All captures are synthetic demo records, not real payment-network charges.
 In explicit demo mode or while disconnected, custom submission is disabled.
 
+## Customer confirmation
+
+The checkout simulator accepts the customer's checkout email/phone, confirmation
+channel, and merchant-observed agent signals (user agent, checkout speed, and
+headless-browser detection). The backend—not the browser—decides whether an agent
+was detected and whether payment must be held.
+
+Held checkouts show the notification recipient/channel, the backend's actual
+delivery status, but never expose the private buyer decision link. `preview` is explicitly not
+email/SMS delivery; `sent` means the backend submitted to its delivery provider;
+`failed` stays visibly failed with capture held. Configure delivery on the backend.
+
+The customer opens the private `/?confirmation=<token>` link from their email/SMS
+to review the item, quantity, and total and
+explicitly choose **Yes, I want this purchase** or **No, stop this purchase**.
+Opening a link (including `&intent=confirm` or `&intent=deny`) never makes a
+decision. Only the corresponding POST confirmation endpoint mutates the order,
+and the backend rechecks policy before capture. The merchant dashboard polls the
+real audit/notification state after the buyer responds. A merchant or Oasis review
+cannot approve on behalf of a customer whose confirmation is required; the
+merchant can still stop the purchase. Legacy actions without customer-confirmation
+requirements retain their local approval fallback.
+
+Customer links opened with `?demo=1` are read-only and make no API requests.
+
 ## Deliberate demo mode
 
 Add `?demo=1` for clearly labeled, read-only sample data. Starting a round,
