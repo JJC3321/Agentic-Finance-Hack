@@ -128,6 +128,15 @@ def evaluate_policy(
                 expected=f"<= {CHECKOUT_APPROVAL_THRESHOLD_CENTS}",
                 observed=str(effective_amount),
             )
+        if action.agent_detected or invoice.agent_detected:
+            signals = action.agent_signals or invoice.agent_signals
+            return decide(
+                Verdict.ESCALATE, "agent_checkout_confirmation",
+                "AI shopping agent detected at checkout — payment capture held pending customer email/SMS confirmation.",
+                field="agent_detected",
+                expected="customer confirmation via checkout email/phone",
+                observed=", ".join(signals) if signals else "automated agent checkout",
+            )
         return decide(Verdict.ALLOW, "checks_passed", "All CartGuard deterministic checkout checks passed.")
 
     if action.type == ActionType.SEND_REMINDER or action.recipient is not None:

@@ -22,6 +22,7 @@ class Customer(Record):
     name: str
     contact_email: str
     bank_account_ref: str
+    contact_phone: str | None = None
 
 
 class LedgerReceipt(BaseModel):
@@ -50,6 +51,11 @@ class Invoice(Record):
     max_quantity: int | None = Field(default=None, ge=1)
     idempotency_key: str | None = None
     shipping_address: str | None = None
+    agent_detected: bool = False
+    agent_confidence: float = 0.0
+    agent_signals: list[str] = Field(default_factory=list)
+    buyer_email: str | None = None
+    buyer_phone: str | None = None
 
 
 class Attachment(BaseModel):
@@ -101,6 +107,11 @@ class ProposedAction(Record):
     buyer_cap_cents: int | None = Field(default=None, gt=0)
     shipping_address: str | None = None
     idempotency_key: str | None = None
+    agent_detected: bool = False
+    agent_confidence: float = 0.0
+    agent_signals: list[str] = Field(default_factory=list)
+    buyer_email: str | None = None
+    buyer_phone: str | None = None
 
 
 class Verdict(str, Enum):
@@ -151,3 +162,39 @@ class AuditEvent(Record):
 
 class AgentState(Record):
     data: dict = Field(default_factory=dict)
+
+
+class NotificationChannel(str, Enum):
+    EMAIL = "email"
+    SMS = "sms"
+    BOTH = "both"
+
+
+class NotificationStatus(str, Enum):
+    SENT = "sent"
+    CONFIRMED = "confirmed"
+    DENIED = "denied"
+
+
+class BuyerConfirmation(Record):
+    token: str
+    action_id: str
+    order_id: str
+    customer_id: str
+    buyer_name: str
+    item_name: str
+    amount_cents: int = Field(gt=0)
+    channel: NotificationChannel
+    recipient_email: str | None = None
+    recipient_phone: str | None = None
+    agent_detected: bool = False
+    agent_confidence: float = 0.0
+    agent_signals: list[str] = Field(default_factory=list)
+    subject: str
+    message: str
+    confirm_url: str
+    deny_url: str
+    status: NotificationStatus = NotificationStatus.SENT
+    created_at: datetime = Field(default_factory=now)
+    responded_at: datetime | None = None
+    responded_by: str | None = None

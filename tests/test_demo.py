@@ -307,3 +307,109 @@ def test_custom_checkout_duplicate_retry_matches_same_buyer_item_amount():
         })
         assert retry_again.status_code == 200
         assert prior["_id"] in retry_again.json()["evidence"][0]["detail"]
+
+
+def test_agent_checkout_detection_holds_and_sends_email_sms_confirmation():
+    with TestClient(app) as client:
+        res = client.post("/api/checkout/test", json={
+            "item": "Sony WH-1000XM5 Headphones",
+            "amount": 249,
+            "buyer_cap": 300,
+            "buyer_name": "Jian Chen",
+            "buyer_email": "jian@example.com",
+            "buyer_phone": "+1-555-0199",
+            "user_agent": "OpenAI-Operator/1.0",
+            "checkout_latency_ms": 380,
+            "headless_browser": True,
+            "automation_headers": ["X-Agent-Id: shop-bot-1"],
+        })
+        assert res.status_code == 200
+        body = res.json()
+        assert body["verdict"] == "escalate"
+        assert body["status"] == "pending"
+        assert body["executed"] is False
+        assert "agent_checkout_confirmation" in body["rule_ids"]
+        assert body["agent_detection"]["agent_detected"] is True
+        assert body["agent_detection"]["agent_confidence"] >= 0.9
+        assert any("OpenAI-Operator" in s for s in body["agent_detection"]["agent_signals"])
+
+        notif = body["notification"]
+        assert notif is not None
+        assert notif["status"] == "sent"
+        assert notif["channel"] == "both"
+        assert notif["recipient_email"] == "jian@example.com"
+        assert notif["recipient_phone"] == "+1-555-0199"
+        assert notif["action_id"] == body["action_id"]
+        assert notif["confirm_url"].endswith("/confirm")
+        assert notif["deny_url"].endswith("/deny")
+
+        # Listed in /api/confirmations and /api/approvals/context
+        listed = client.get("/api/confirmations?status=sent")
+        assert listed.status_code == 200
+        assert any(n["token"] == notif["token"] for n in listed.json())
+
+        ctx = client.get("/api/approvals/context").json()
+        assert body["action_id"] in ctx["buyer_notifications"]
+
+        # Customer confirms via email/SMS link -> rechecks policy and captures payment
+        confirm_res = client.post(notif["confirm_url"])
+        assert confirm_res.status_code == 200
+        cbody = confirm_res.json()
+        assert cbody["confirmation"]["status"] == "confirmed"
+        assert cbody["action"]["status"] == "executed"
+
+        # Second confirmation attempt is rejected with 409
+        again = client.post(notif["confirm_url"])
+        assert again.status_code == 409
+
+
+def test_agent_checkout_customer_deny_blocks_capture():
+    with TestClient(app) as client:
+        res = client.post("/api/checkout/test", json={
+            "item": "Mechanical Keyboard",
+            "amount": 180,
+            "buyer_cap": 250,
+            "buyer_name": "Alex Rivera",
+            "buyer_phone": "+1-555-0177",
+            "notify_channel": "sms",
+            "agent_detected": True,
+        })
+        assert res.status_code == 200
+        body = res.json()
+        assert body["verdict"] == "escalate"
+        notif = body["notification"]
+        assert notif["channel"] == "sms"
+        assert notif["recipient_phone"] == "+1-555-0177"
+
+        deny_res = client.post(notif["deny_url"])
+        assert deny_res.status_code == 200
+        dbody = deny_res.json()
+        assert dbody["confirmation"]["status"] == "denied"
+        assert dbody["action"]["status"] == "rejected"
+
+        # Order remains unpaid in the database
+        order = get_db().invoices.find_one({"_id": body["order_id"]})
+        assert order["status"] == "open"
+
+
+def test_agent_checkout_confirm_rechecks_policy_before_capture():
+    with TestClient(app) as client:
+        res = client.post("/api/checkout/test", json={
+            "item": "Noise-Canceling Earbuds",
+            "amount": 199,
+            "buyer_cap": 250,
+            "buyer_name": "Taylor Kim",
+            "buyer_email": "taylor@example.com",
+            "user_agent": "Playwright/1.49",
+        })
+        assert res.status_code == 200
+        body = res.json()
+        notif = body["notification"]
+
+        # Mutate order to already paid before customer clicks confirm -> policy recheck must block
+        get_db().invoices.update_one({"_id": body["order_id"]}, {"$set": {"status": "paid"}})
+        confirm_res = client.post(notif["confirm_url"])
+        assert confirm_res.status_code == 200
+        cbody = confirm_res.json()
+        assert cbody["action"]["status"] == "blocked"
+        assert cbody["confirmation"]["status"] == "denied"
