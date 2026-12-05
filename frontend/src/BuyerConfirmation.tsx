@@ -89,6 +89,13 @@ export default function CustomerConfirmation({ token }: { token: string }) {
       );
       return;
     }
+    if (!token.trim()) {
+      setLoading(false);
+      setError(
+        "This confirmation link is incomplete. Open the complete link from your email or SMS.",
+      );
+      return;
+    }
     const controller = new AbortController();
     setLoading(true);
     setError("");
