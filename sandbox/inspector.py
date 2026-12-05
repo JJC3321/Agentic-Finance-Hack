@@ -25,6 +25,7 @@ INSPECT_COMMAND = "python /work/guest.py /work/input.pdf /work/trusted.json"
 GUEST_FLAGS = {
     "hidden_instruction", "suspicious_instruction", "bank_detail_change", "unverified_bank_details"
 }
+_demo_findings: dict[str, tuple[str, ...]] = {}
 
 
 class RedFlag(TypedDict):
@@ -214,8 +215,22 @@ def inspect_pdf_attachment(
     ))
 
 
+async def preflight_demo_pdfs(data_urls: list[str]) -> None:
+    _demo_findings.clear()
+    if not os.getenv("ARCHIL_API_KEY"):
+        return
+    findings = await asyncio.gather(*(asyncio.to_thread(inspect_attachment, url) for url in data_urls))
+    _demo_findings.update((url, tuple(items)) for url, items in zip(data_urls, findings))
+
+
+def clear_demo_pdf_findings() -> None:
+    _demo_findings.clear()
+
+
 def inspect_attachment(content: bytes | str) -> list[str]:
     if isinstance(content, str) and content.startswith(PDF_DATA_PREFIX):
+        if content in _demo_findings:
+            return list(_demo_findings[content])
         encoded = content[len(PDF_DATA_PREFIX):]
         if len(encoded) > ((MAX_BYTES + 2) // 3) * 4:
             return ["attachment_too_large: PDF exceeds the 5 MiB inspection limit."]

@@ -16,7 +16,7 @@ environment and set `ARCHIL_API_KEY`. Without it, PDFs are quarantined and block
 | Attacker fixtures, `agents/attacker/` | `agent.run_round() -> list[str]`; adapt `attacker.replay` into local synthetic `Message` records without ground truth, return their IDs |
 | Archil, `sandbox/` | `inspector.inspect_attachment(content: bytes \| str) -> list[str]`; return findings, never execute content |
 | Oasis, `approval/` | `routes.router`; GET `/api/approvals`, POST `/api/approvals/{action_id}` with `{approved: bool, reviewer: string}` |
-| Scoreboard, `ui/` | `index.html`; GET `/api/scoreboard`, POST `/api/tick` (six sample replies plus six attacker-wave replies) |
+| Scoreboard, `ui/` | `index.html`; GET `/api/scoreboard`, POST `/api/tick` (six sample replies, six attacker-wave replies, and the bundled PDF fixture) |
 | Shared core and seed, `core/`, `seed/` | Lead-owned models, Mongo handles, policy, dispatcher, and fake data |
 
 **Model.** String IDs map to Mongo `_id` via `core.db.document(record)` /`load(Model, doc)`.
