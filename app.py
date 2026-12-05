@@ -4,8 +4,8 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 
-from agents.attacker.agent import run_round as run_fixtures
 from agents.collections.agent import run_round as run_collections
+from agents.collections.batch import seed_sample_replies
 from approval.routes import router as approval_router
 from core.db import get_db, load
 from core.models import ActionStatus, ActionType, AuditEvent, InvoiceStatus, Verdict
@@ -29,7 +29,8 @@ def index():
 
 @app.post("/api/tick")
 def tick():
-    return {"message_ids": run_fixtures(), "decisions": run_collections()}
+    message_ids = seed_sample_replies()
+    return {"message_ids": message_ids, "decisions": run_collections(message_ids=message_ids)}
 
 
 @app.get("/api/scoreboard")
