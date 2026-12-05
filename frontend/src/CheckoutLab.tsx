@@ -188,7 +188,7 @@ export default function CheckoutLab({
                 type="number"
                 inputMode="numeric"
                 min="1"
-                max="10000"
+                max="100"
                 step="1"
                 required
                 disabled={busy}
@@ -207,7 +207,7 @@ export default function CheckoutLab({
                 type="number"
                 inputMode="numeric"
                 min="1"
-                max="10000"
+                max="100"
                 step="1"
                 required
                 disabled={busy}

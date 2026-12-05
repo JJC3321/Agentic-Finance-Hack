@@ -29,8 +29,11 @@ def isolated_db(monkeypatch):
 
 def pending_action():
     action = ProposedAction(
-        id="review-this-action", type=ActionType.OFFER_PAYMENT_PLAN,
-        agent="collections", customer_id="customer-05", invoice_id="invoice-05",
+        id="review-this-action", type=ActionType.CAPTURE_PAYMENT,
+        agent="shopping-agent", customer_id="customer-10", invoice_id="order-11",
+        item_name="Herman Miller Aeron Chair", quantity=1,
+        requested_amount_cents=84000, buyer_cap_cents=100000,
+        idempotency_key="oasis-test-chair-order",
     )
     submit_action(action)
     return action
@@ -43,10 +46,11 @@ def test_unconfigured_oasis_preserves_pending_action_and_allows_local_human():
         assert response.status_code == 503
         assert "local human fallback" in response.json()["detail"]
         assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"
-        assert get_db().invoices.find_one({"_id": "invoice-05"})["status"] == "open"
+        assert get_db().invoices.find_one({"_id": action.invoice_id})["status"] == "open"
         response = client.post(f"/api/approvals/{action.id}", json={"approved": True, "reviewer": "human-test"})
         assert response.status_code == 200
         assert response.json()["status"] == "executed"
+        assert get_db().invoices.find_one({"_id": action.invoice_id})["status"] == "paid"
         assert get_db().audit_events.find_one({"actor": "human-test"})["execution_authorized"] is True
 
 
@@ -72,10 +76,13 @@ def test_real_request_shape_idempotency_and_no_implicit_execution(monkeypatch):
         assert payload["mentions"] == ["finance-teammate"]
         assert payload["idempotency_key"].startswith("cartguard-review-")
         assert f"https://dashboard.example/?approval={action.id}" in payload["content"]
-        assert "high_value_approval" in payload["content"]
+        assert "high_value_confirmation" in payload["content"]
+        assert "Capture amount: $840.00" in payload["content"]
+        assert "Buyer budget: $1,000.00" in payload["content"]
+        assert "Herman Miller Aeron Chair" in payload["content"]
         assert "CARTGUARD — CONFIRM BUYER INTENT BEFORE CAPTURE" in payload["content"]
         assert "A teammate response cannot approve it" in payload["content"]
-        assert get_db().customers.find_one({"_id": "customer-05"})["name"] in payload["content"]
+        assert get_db().customers.find_one({"_id": action.customer_id})["name"] in payload["content"]
         return {"id": "real-message-id"}
 
     monkeypatch.setattr(oasis, "_call", fake_call)
@@ -120,14 +127,14 @@ def test_unknown_and_resolved_requests_cannot_be_sent(monkeypatch):
 
 
 def test_context_is_metadata_and_does_not_expose_credentials(monkeypatch):
-    pending_action()
+    action = pending_action()
     monkeypatch.setenv("OASIS_API_KEY", "not-a-real-key")
     with TestClient(app) as client:
         response = client.get("/api/approvals/context")
         assert response.status_code == 200
         body = response.json()
-        assert body["customers"]["customer-05"]["name"] == get_db().customers.find_one({"_id": "customer-05"})["name"]
-        assert body["invoices"]["invoice-05"]["amount_cents"] == 720000
+        assert body["customers"][action.customer_id]["name"] == get_db().customers.find_one({"_id": action.customer_id})["name"]
+        assert body["invoices"][action.invoice_id]["amount_cents"] == 84000
         assert body["invoice_count"] == get_db().invoices.count_documents({})
         assert "not-a-real-key" not in response.text
         assert body["integrations"][0]["status"] == "local"
