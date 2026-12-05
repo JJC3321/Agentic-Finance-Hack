@@ -128,4 +128,9 @@ def resolve_action(action_id: str, *, approved: bool, reviewer: str) -> ActionRe
         _audit(db, record.proposal, decision, record.status, reviewer, authorized=authorized)
         if authorized:
             _execute(db, record.proposal)
+        notif_status = "confirmed" if (approved and record.status == ActionStatus.EXECUTED) else "denied"
+        db.buyer_notifications.update_one(
+            {"action_id": action_id, "status": "sent"},
+            {"$set": {"status": notif_status, "responded_by": reviewer}},
+        )
         return record

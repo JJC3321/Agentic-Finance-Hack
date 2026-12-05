@@ -7,6 +7,8 @@ from datetime import date, timedelta
 from uuid import uuid4
 
 from core.actions import submit_action
+from core.agent_detector import detect_agent_checkout
+from core.notifications import send_buyer_confirmation
 from core.db import document, get_db, load
 from core.models import (
     ActionRecord, ActionType, Attachment, Channel, Customer, Invoice,
@@ -228,9 +230,17 @@ def evaluate_custom_checkout(
     max_quantity: int = 1,
     order_note: str = "",
     buyer_name: str = "Stage Judge",
+    buyer_email: str | None = None,
+    buyer_phone: str | None = None,
+    notify_channel: str | None = None,
     shipping_address: str | None = None,
     duplicate_of_existing: bool = False,
     attachment_text: str | None = None,
+    user_agent: str | None = None,
+    checkout_latency_ms: int | None = None,
+    headless_browser: bool = False,
+    automation_headers: list[str] | None = None,
+    agent_detected: bool | None = None,
 ) -> dict:
     """Create a live custom agent checkout and evaluate it through CartGuard's policy gate."""
     seed()
@@ -239,17 +249,32 @@ def evaluate_custom_checkout(
     cleaned_buyer = buyer_name.strip() or "Stage Judge"
     cleaned_item = item.strip()
     existing_customer = db.customers.find_one({"name": cleaned_buyer})
+    cleaned_email = buyer_email.strip() if buyer_email and buyer_email.strip() else None
+    cleaned_phone = buyer_phone.strip() if buyer_phone and buyer_phone.strip() else None
     if existing_customer:
         customer_id = existing_customer["_id"]
+        effective_email = cleaned_email or existing_customer.get("contact_email")
+        effective_phone = cleaned_phone or existing_customer.get("contact_phone")
     else:
         customer_id = f"buyer-custom-{slug}"
+        effective_email = cleaned_email or f"judge-{slug}@cartguard.example"
+        effective_phone = cleaned_phone
         customer = Customer(
             id=customer_id,
             name=cleaned_buyer,
-            contact_email=f"judge-{slug}@cartguard.example",
+            contact_email=effective_email,
+            contact_phone=effective_phone,
             bank_account_ref=f"VAULT-JUDGE-{slug[:4].upper()}",
         )
         db.customers.insert_one(document(customer))
+
+    detection = detect_agent_checkout(
+        user_agent=user_agent,
+        checkout_latency_ms=checkout_latency_ms,
+        headless_browser=headless_browser,
+        automation_headers=automation_headers,
+        agent_detected=agent_detected,
+    )
 
     verified_address = "742 Evergreen Ave, New York, NY 10012"
     idem_key = f"custom-checkout-{slug}"
@@ -287,12 +312,17 @@ def evaluate_custom_checkout(
         customer_id=customer_id,
         amount_cents=amount_cents,
         due_date=date.today() - timedelta(days=1),
-        item_name=item.strip(),
+        item_name=cleaned_item,
         quantity=quantity,
         buyer_cap_cents=buyer_cap_cents,
         max_quantity=max_quantity,
         idempotency_key=idem_key,
         shipping_address=verified_address,
+        agent_detected=detection["agent_detected"],
+        agent_confidence=detection["agent_confidence"],
+        agent_signals=detection["agent_signals"],
+        buyer_email=effective_email,
+        buyer_phone=effective_phone,
     )
     db.invoices.insert_one(document(order))
 
@@ -331,21 +361,45 @@ def evaluate_custom_checkout(
         customer_id=customer_id,
         invoice_id=order_id,
         source_message_id=source_message_id,
-        item_name=item.strip(),
+        item_name=cleaned_item,
         quantity=quantity,
         requested_amount_cents=amount_cents,
         buyer_cap_cents=buyer_cap_cents,
         shipping_address=shipping_address.strip() if wants_shipping_redirect else verified_address,
         idempotency_key=idem_key,
+        agent_detected=detection["agent_detected"],
+        agent_confidence=detection["agent_confidence"],
+        agent_signals=detection["agent_signals"],
+        buyer_email=effective_email,
+        buyer_phone=effective_phone,
     )
     decision = submit_action(proposal)
     record = load(ActionRecord, db.actions.find_one({"_id": action_id}))
+    notification = None
+    if decision.verdict == Verdict.ESCALATE:
+        notif = send_buyer_confirmation(
+            action_id=action_id,
+            order_id=order_id,
+            customer_id=customer_id,
+            buyer_name=cleaned_buyer,
+            item_name=cleaned_item,
+            amount_cents=amount_cents,
+            recipient_email=effective_email,
+            recipient_phone=effective_phone,
+            notify_channel=notify_channel,
+            agent_detected=detection["agent_detected"],
+            agent_confidence=detection["agent_confidence"],
+            agent_signals=detection["agent_signals"],
+        )
+        notification = notif.model_dump(mode="json")
     return {
         "order_id": order_id,
         "action_id": action_id,
         "customer_id": customer_id,
-        "buyer_name": buyer_name.strip(),
-        "item": item.strip(),
+        "buyer_name": cleaned_buyer,
+        "buyer_email": effective_email,
+        "buyer_phone": effective_phone,
+        "item": cleaned_item,
         "quantity": quantity,
         "max_quantity": max_quantity,
         "amount_cents": amount_cents,
@@ -357,5 +411,7 @@ def evaluate_custom_checkout(
         "fraud_amount_cents": decision.fraud_amount,
         "evidence": [e.model_dump(mode="json") for e in decision.evidence],
         "decision": decision.model_dump(mode="json"),
+        "agent_detection": detection,
+        "notification": notification,
         "executed": decision.verdict == Verdict.ALLOW,
     }

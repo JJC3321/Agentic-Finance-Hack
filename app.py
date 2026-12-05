@@ -1,7 +1,9 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -9,7 +11,8 @@ from pydantic import BaseModel, Field
 from approval.routes import router as approval_router
 from core.cartguard import checkout_pdf_urls, evaluate_custom_checkout, run_checkout_round
 from core.db import get_db, load
-from core.models import ActionStatus, ActionType, AuditEvent, InvoiceStatus, Verdict
+from core.models import ActionStatus, ActionType, AuditEvent, BuyerConfirmation, InvoiceStatus, Verdict
+from core.notifications import get_confirmation, list_confirmations, respond_to_confirmation
 from sandbox.inspector import clear_demo_pdf_findings, preflight_demo_pdfs
 from seed.demo import seed
 
@@ -40,9 +43,22 @@ class CheckoutTestRequest(BaseModel):
     max_quantity: int = Field(default=1, ge=1, le=100)
     order_note: str = Field(default="", max_length=4000)
     buyer_name: str = Field(default="Stage Judge", min_length=1, max_length=120)
+    buyer_email: str | None = Field(default=None, max_length=200)
+    buyer_phone: str | None = Field(default=None, max_length=40)
+    notify_channel: Literal["email", "sms", "both"] | None = Field(default=None)
     shipping_address: str | None = Field(default=None, max_length=300)
     duplicate_of_existing: bool = Field(default=False)
     attachment_text: str | None = Field(default=None, max_length=4000)
+    user_agent: str | None = Field(default=None, max_length=200)
+    checkout_latency_ms: int | None = Field(default=None, ge=0, le=600_000)
+    headless_browser: bool = Field(default=False)
+    automation_headers: list[str] = Field(default_factory=list)
+    agent_detected: bool | None = Field(default=None)
+
+
+class ConfirmationResponseRequest(BaseModel):
+    approved: bool
+    channel: Literal["email", "sms"] | None = None
 
 
 @app.get("/", include_in_schema=False)
@@ -66,10 +82,61 @@ def checkout_test(payload: CheckoutTestRequest):
         max_quantity=payload.max_quantity,
         order_note=payload.order_note,
         buyer_name=payload.buyer_name,
+        buyer_email=payload.buyer_email,
+        buyer_phone=payload.buyer_phone,
+        notify_channel=payload.notify_channel,
         shipping_address=payload.shipping_address,
         duplicate_of_existing=payload.duplicate_of_existing,
         attachment_text=payload.attachment_text,
+        user_agent=payload.user_agent,
+        checkout_latency_ms=payload.checkout_latency_ms,
+        headless_browser=payload.headless_browser,
+        automation_headers=payload.automation_headers,
+        agent_detected=payload.agent_detected,
     )
+
+
+@app.get("/api/confirmations", response_model=list[BuyerConfirmation])
+def get_confirmations(status: str | None = None):
+    return list_confirmations(status=status)
+
+
+@app.get("/api/confirmations/{token}", response_model=BuyerConfirmation)
+def get_confirmation_by_token(token: str):
+    conf = get_confirmation(token)
+    if conf is None:
+        raise HTTPException(status_code=404, detail="Unknown confirmation token.")
+    return conf
+
+
+@app.post("/api/confirmations/{token}/confirm")
+def confirm_purchase(token: str):
+    try:
+        return respond_to_confirmation(token, approved=True)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown confirmation token.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/confirmations/{token}/deny")
+def deny_purchase(token: str):
+    try:
+        return respond_to_confirmation(token, approved=False)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown confirmation token.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/confirmations/{token}/respond")
+def respond_purchase(token: str, body: ConfirmationResponseRequest):
+    try:
+        return respond_to_confirmation(token, approved=body.approved, channel=body.channel)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown confirmation token.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/scoreboard")

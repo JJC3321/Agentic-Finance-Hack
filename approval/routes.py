@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from core.actions import resolve_action
 from core.db import get_db, load
-from core.models import ActionRecord, ActionStatus
+from core.models import ActionRecord, ActionStatus, BuyerConfirmation
 from approval.oasis import OasisUnavailable, send_review
 from sandbox.inspector import GUEST_FLAGS, PDF_DATA_PREFIX, _demo_findings
 
@@ -74,6 +74,7 @@ def dashboard_context():
         "action_count": db.actions.count_documents({}),
         "blocked_count": db.actions.count_documents({"status": "blocked", "decision.fraud_amount": {"$gt": 0}}),
         "oasis_requests": oasis_requests,
+        "buyer_notifications": {row["action_id"]: load(BuyerConfirmation, row) for row in db.buyer_notifications.find()},
         "oasis": {"ready": oasis_ready, "detail": oasis_detail},
         "integrations": [
             {"name": "MongoDB", "status": "connected" if os.getenv("MONGODB_URI") else "local", "detail": "Connected database stores this audit" if os.getenv("MONGODB_URI") else "Local in-memory store; resets on restart. Not Atlas."},

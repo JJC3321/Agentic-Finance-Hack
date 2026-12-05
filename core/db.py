@@ -9,7 +9,7 @@ from core.models import Record
 
 COLLECTIONS = (
     "customers", "invoices", "messages", "actions", "audit_events",
-    "agent_state", "fraud_cases",
+    "agent_state", "fraud_cases", "buyer_notifications",
 )
 
 
