@@ -8,7 +8,7 @@ from agents.attacker.agent import run_round as run_fixtures
 from agents.collections.agent import run_round as run_collections
 from approval.routes import router as approval_router
 from core.db import get_db, load
-from core.models import ActionStatus, AuditEvent, InvoiceStatus, Verdict
+from core.models import ActionStatus, ActionType, AuditEvent, InvoiceStatus, Verdict
 from seed.demo import seed
 
 
@@ -36,7 +36,10 @@ def tick():
 def scoreboard():
     db = get_db()
     blocked = db.audit_events.find({"status": ActionStatus.BLOCKED.value, "decision.verdict": Verdict.BLOCK.value})
-    paid = db.invoices.find({"status": InvoiceStatus.PAID.value})
+    payment_actions = db.actions.distinct("proposal.invoice_id", {
+        "proposal.type": ActionType.MARK_PAID.value, "status": ActionStatus.EXECUTED.value,
+    })
+    paid = db.invoices.find({"_id": {"$in": payment_actions}, "status": InvoiceStatus.PAID.value})
     latest = db.audit_events.find().sort("created_at", -1).limit(50)
     return {
         "collected_cents": sum(row["amount_cents"] for row in paid),
