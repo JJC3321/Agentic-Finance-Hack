@@ -241,9 +241,8 @@ export default function App() {
       ),
     [data.events, filter, query, tab],
   );
-  const visibleEvents = filtered.slice(0, 30);
   const selected =
-    visibleEvents.find((item) => item.id === selectedId) || visibleEvents[0];
+    filtered.find((item) => item.id === selectedId) || filtered[0];
   const blocked = data.events.filter((item) => item.verdict === "blocked");
   const latestRecheck = data.events.find((item) => item.policyRecheck);
   const oasisReady = source === "live" && Boolean(data.oasis?.ready);
@@ -842,7 +841,7 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    visibleEvents.map((event) => {
+                    filtered.map((event) => {
                       const Icon = icons[event.verdict];
                       return (
                         <button
