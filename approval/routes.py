@@ -1,6 +1,7 @@
 import os
+import secrets
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from core.actions import resolve_action
@@ -52,7 +53,13 @@ def dashboard_context():
 
 
 @router.post("/{action_id}/oasis")
-def route_to_oasis(action_id: str):
+def route_to_oasis(action_id: str, x_ar_siege_operator: str = Header(default="")):
+    if os.getenv("OASIS_API_KEY"):
+        expected = os.getenv("AR_SIEGE_OPERATOR_TOKEN", "")
+        if not expected:
+            raise HTTPException(status_code=503, detail="Oasis handoff requires an operator passcode on the server. The action remains paused; use the local human fallback.")
+        if not secrets.compare_digest(x_ar_siege_operator, expected):
+            raise HTTPException(status_code=403, detail="Enter the operator passcode to send this request to Oasis.")
     try:
         return send_review(action_id)
     except KeyError:

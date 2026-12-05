@@ -16,6 +16,7 @@ def isolated_db(monkeypatch):
     monkeypatch.delenv("OASIS_ORG_ID", raising=False)
     monkeypatch.delenv("OASIS_ROOM_ID", raising=False)
     monkeypatch.delenv("OASIS_AGENT_ID", raising=False)
+    monkeypatch.delenv("AR_SIEGE_OPERATOR_TOKEN", raising=False)
     get_db.cache_clear()
     seed()
     yield
@@ -122,3 +123,17 @@ def test_context_is_metadata_and_does_not_expose_credentials(monkeypatch):
         assert body["invoice_count"] == 20
         assert "not-a-real-key" not in response.text
         assert body["integrations"][0]["status"] == "local"
+
+
+def test_oasis_external_write_requires_operator_passcode(monkeypatch):
+    action = pending_action()
+    monkeypatch.setenv("OASIS_API_KEY", "fake-workspace-key")
+    calls = []
+    monkeypatch.setattr(oasis, "_call", lambda *args, **kwargs: calls.append(args))
+    with TestClient(app) as client:
+        assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 503
+        monkeypatch.setenv("AR_SIEGE_OPERATOR_TOKEN", "test-only-operator-passcode")
+        assert client.post(f"/api/approvals/{action.id}/oasis").status_code == 403
+        assert client.post(f"/api/approvals/{action.id}/oasis", headers={"X-AR-Siege-Operator": "wrong"}).status_code == 403
+        assert not calls
+        assert get_db().actions.find_one({"_id": action.id})["status"] == "pending"

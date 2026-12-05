@@ -122,6 +122,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [operatorToken, setOperatorToken] = useState("");
   const [lastSync, setLastSync] = useState(new Date());
   const [refresh, setRefresh] = useState(0);
   const [approvalId, setApprovalId] = useState(
@@ -318,7 +319,7 @@ export default function App() {
         );
       const result = await request<{ url: string }>(
         `/api/approvals/${encodeURIComponent(item.id)}/oasis`,
-        { method: "POST" },
+        { method: "POST", headers: { "X-AR-Siege-Operator": operatorToken } },
       );
       setData((previous) => ({
         ...previous,
@@ -1035,6 +1036,7 @@ export default function App() {
                     </button>
                   )}
                 </div>
+                {source !== "demo" && approval.oasisStatus !== "sent" && <label className="operator-passcode">Oasis operator passcode<input type="password" autoComplete="off" value={operatorToken} onChange={event => setOperatorToken(event.target.value)} placeholder="Required when Oasis is configured" /></label>}
                 {error && (
                   <div className="error-box" role="alert">
                     {error}

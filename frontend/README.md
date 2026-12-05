@@ -42,6 +42,7 @@ Set these **on the Python backend**, never in a `VITE_` variable:
 | Variable | Purpose |
 | --- | --- |
 | `OASIS_API_KEY` | Workspace API key from Oasis Settings → API. Required for handoff. |
+| `AR_SIEGE_OPERATOR_TOKEN` | Separate passcode for sending Oasis messages. Required when the API key is set; enter it in the review dialog. Never enter the Oasis API key in the browser. |
 | `DASHBOARD_PUBLIC_URL` | Reachable dashboard origin, used for the exact approval deep link. |
 | `OASIS_ORG_ID` | Optional; otherwise discovered through `GET /me/organization`. |
 | `OASIS_AGENT_ID` and `OASIS_ROOM_ID` | Optional existing teammate and room; the teammate must already be in the room. Otherwise both are created. |
