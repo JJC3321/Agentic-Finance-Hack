@@ -170,7 +170,8 @@ def send_buyer_confirmation(
 
     if agent_detected:
         subject = f"CartGuard Alert: Confirm AI agent purchase of {item_name} ({amount_str})"
-        signal_note = f" Signals: {", ".join(signals)}." if signals else ""
+        joined_signals = ", ".join(signals)
+        signal_note = f" Signals: {joined_signals}." if joined_signals else ""
         message = (
             f"Hi {buyer_name}, an automated shopping agent is attempting to buy "
             f"{item_name} for {amount_str} using your checkout details.{signal_note} "
