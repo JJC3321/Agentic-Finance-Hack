@@ -53,7 +53,7 @@ export function ConfirmationNotice({
         {sent
           ? "Notification submitted to delivery provider"
           : notification.delivery_status === "failed"
-            ? "Notification delivery failed · payment stays held"
+            ? "Notification delivery failed"
             : "Notification preview · delivery not verified"}
       </p>
       {notification.delivery_detail && <p>{notification.delivery_detail}</p>}
