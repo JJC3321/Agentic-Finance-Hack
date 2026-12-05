@@ -1145,6 +1145,13 @@ export default function App() {
             aria-modal="true"
             aria-labelledby="approval-heading"
             onClick={(e) => e.stopPropagation()}
+            onFocusCapture={(event) =>
+              event.target.scrollIntoView({
+                block: "nearest",
+                inline: "nearest",
+                behavior: "instant",
+              })
+            }
           >
             <div className="modal-header">
               <span className="oasis-mark">

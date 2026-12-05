@@ -1427,6 +1427,9 @@ main {
   padding: 25px 28px;
   box-shadow: 0 35px 100px #0b211d55;
 }
+.approval-modal :is(button, input, select, a) {
+  scroll-margin-block: 12px;
+}
 .modal-header {
   display: flex;
   align-items: center;
