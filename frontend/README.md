@@ -58,8 +58,10 @@ In explicit demo mode or while disconnected, custom submission is disabled.
 
 ## Deliberate demo mode
 
-Add `?demo=1` for clearly labeled simulated sample data. This mode never posts
-decisions, starts real rounds, or contacts Oasis. It is never entered silently
+Add `?demo=1` for clearly labeled, read-only sample data. Starting a round,
+custom checkout, approval, and denial are disabled, so the sample queue cannot
+be changed. This mode never posts decisions, starts real rounds, or contacts
+Oasis. It is never entered silently
 when the backend fails. A failed live connection preserves the last known data
 and displays an offline warning instead.
 

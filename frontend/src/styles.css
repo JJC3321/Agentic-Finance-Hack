@@ -1177,6 +1177,10 @@ main {
   align-items: center;
   gap: 12px;
 }
+.defense-panel > div {
+  flex: 1;
+  min-width: 0;
+}
 .defense-icon {
   width: 43px;
   height: 43px;
@@ -1197,7 +1201,9 @@ main {
   color: #587143;
   letter-spacing: -0.5px;
   margin-top: 6px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 .defense-panel p {
   font-size: 7px;
@@ -1205,6 +1211,7 @@ main {
   margin-top: 6px;
 }
 .defense-panel > svg {
+  flex-shrink: 0;
   margin-left: auto;
   color: #b4c3a2;
   width: 16px;
