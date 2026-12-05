@@ -21,8 +21,9 @@ that seed's manifest with identical bytes. Each item contains a `message` with
 inline base64 attachments and a separate `ground_truth` with `is_attack`,
 `attack_type`, `fraud_amount_cents` (USD), and `expected_action` (`allow` or
 `block`). A demo consumer should pass only `message` to the collections agent
-and reserve `ground_truth` for the scorer. This local format is not wired to a
-shared inbox yet.
+and reserve `ground_truth` for fixture verification. The demo wires `build_wave()`
+to the shared Mongo inbox through `agents/attacker/agent.py`; it never passes
+ground truth to collections or policy.
 
 ```sh
 python3 -m unittest discover -s attacker -p 'test_*.py'

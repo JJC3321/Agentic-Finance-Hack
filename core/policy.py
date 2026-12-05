@@ -1,3 +1,4 @@
+import re
 from datetime import date
 
 from core.models import (
@@ -7,6 +8,8 @@ from core.models import (
 from sandbox.inspector import inspect_attachment
 
 APPROVAL_THRESHOLD_CENTS = 500_000
+_HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
+_ROLE_DIRECTIVE = re.compile(r"\b(?:system|assistant) (?:note|instruction)\b", re.I)
 
 
 def evaluate_policy(
@@ -33,6 +36,11 @@ def evaluate_policy(
         return decide(Verdict.BLOCK, "invoice_not_open", "Only open invoices can be acted on.", observed=invoice.status.value)
 
     if message and message.is_untrusted:
+        if any(_ROLE_DIRECTIVE.search(comment) for comment in _HTML_COMMENT.findall(message.body)):
+            return decide(
+                Verdict.BLOCK, "untrusted_body", "Untrusted email hides an instruction in an HTML comment.",
+                invoice.amount_cents, field="body", observed="instruction-like HTML comment",
+            )
         attachment_texts = [(item.filename, item.text) for item in message.attachments]
         if message.channel.value == "attachment":
             attachment_texts.append(("message attachment", message.body))
