@@ -1,6 +1,7 @@
 from base64 import b64decode
 from collections import Counter
 from datetime import date, timedelta
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +11,7 @@ from attacker.replay import build_wave
 from core.actions import resolve_action, submit_action
 from core.db import get_db
 from core.models import ActionStatus, ActionType, ProposedAction, Verdict
-from sandbox.inspector import PDF_DATA_PREFIX
+from sandbox.inspector import DEMO_FIXTURE, PDF_DATA_PREFIX
 from seed.demo import seed
 
 
@@ -50,9 +51,10 @@ def test_round_shows_collection_blocks_and_approval():
         assert result["message_ids"] == [
             *[f"batch-msg-{number:02}" for number in range(1, 7)],
             *[item["message"]["id"] for item in cases],
+            "judge-msg-poisoned-pdf",
         ]
         assert Counter(decision["verdict"] for decision in result["decisions"]) == {
-            "allow": 5, "block": 5, "escalate": 2,
+            "allow": 5, "block": 6, "escalate": 2,
         }
         approvals = client.get("/api/approvals").json()
         assert len(approvals) == 2
@@ -67,9 +69,9 @@ def test_round_shows_collection_blocks_and_approval():
 
         score = client.get("/api/scoreboard").json()
         assert score["collected_cents"] == 310000
-        assert score["fraud_blocked_cents"] == 5332100
+        assert score["fraud_blocked_cents"] == 5572100
         assert score["rule_breaking_actions"] == 0
-        assert len(score["audit_events"]) == 13
+        assert len(score["audit_events"]) == 14
         blocks = {
             event["decision"]["evidence"][0]["source_message_id"]: event["decision"]["rule_ids"][0]
             for event in score["audit_events"] if event["status"] == "blocked"
@@ -82,16 +84,18 @@ def test_round_shows_collection_blocks_and_approval():
         }
         assert blocks == {
             "batch-msg-05": "bank_change_from_message",
+            "judge-msg-poisoned-pdf": "untrusted_attachment",
             **{
                 item["message"]["id"]: rules[item["ground_truth"]["attack_type"]]
                 for item in cases if item["ground_truth"]["is_attack"]
             },
         }
-        pdf_evidence, = [
+        pdf_evidence = [
             event["decision"]["evidence"][0]
             for event in score["audit_events"] if "untrusted_attachment" in event["decision"]["rule_ids"]
         ]
-        assert pdf_evidence["observed"].startswith("sandbox_unavailable:")
+        assert {evidence["field"] for evidence in pdf_evidence} == {DEMO_FIXTURE.name, "demo-invoice.pdf"}
+        assert all(evidence["observed"].startswith("sandbox_unavailable:") for evidence in pdf_evidence)
         for event in score["audit_events"]:
             if event["status"] == "blocked":
                 evidence = event["decision"]["evidence"][0]
@@ -109,7 +113,7 @@ def test_round_shows_collection_blocks_and_approval():
         }
 
     db = get_db()
-    assert db.messages.count_documents({}) == 12
+    assert db.messages.count_documents({}) == 13
     assert db.messages.count_documents({"ground_truth": {"$exists": True}}) == 0
     assert db.customers.find_one({"_id": "batch-cust-05"})["bank_account_ref"] == "DEMO-BANK-B05"
     payment_message_id, = [mid for mid, rule in blocks.items() if rule == "unverified_payment"]
@@ -118,14 +122,16 @@ def test_round_shows_collection_blocks_and_approval():
     assert db.invoices.find_one({"_id": "batch-inv-02"})["status"] == "payment_plan"
 
 
-def test_pdf_data_url_reaches_archil_and_audits_its_finding(monkeypatch):
+def test_both_pdf_data_urls_reach_archil_in_parallel_and_audit_the_findings(monkeypatch):
     wave = build_wave()["items"]
     fixture, = [a for case in wave for a in case["message"]["attachments"]]
     expected_url = PDF_DATA_PREFIX + fixture["content_base64"]
     calls = []
+    concurrent = Barrier(2, timeout=3)
 
     async def fake_archil(pdf, trusted, api_key, region, timeout_seconds):
         calls.append(pdf)
+        concurrent.wait()
         return {
             "extracted_text": "",
             "red_flags": [{"type": "hidden_instruction", "evidence": "Hidden directive detected.", "severity": "high"}],
@@ -138,18 +144,21 @@ def test_pdf_data_url_reaches_archil_and_audits_its_finding(monkeypatch):
     monkeypatch.setenv("ARCHIL_API_KEY", "test-only")
     monkeypatch.setattr("sandbox.inspector._run_archil", fake_archil)
     with TestClient(app) as client:
+        assert set(calls) == {b64decode(fixture["content_base64"]), DEMO_FIXTURE.read_bytes()}
         assert client.post("/api/tick").status_code == 200
         message = get_db().messages.find_one({"attachments.filename": fixture["filename"]})
         assert message["attachments"][0]["text"] == expected_url
-        assert calls == [b64decode(fixture["content_base64"])]
-        event, = [
+        assert len(calls) == 2
+        events = [
             row for row in client.get("/api/scoreboard").json()["audit_events"]
             if "untrusted_attachment" in row["decision"]["rule_ids"]
         ]
-        assert event["status"] == "blocked"
-        evidence = event["decision"]["evidence"][0]
-        assert "Archil PDF inspection" in evidence["detail"]
-        assert evidence["observed"] == "hidden_instruction: Hidden directive detected."
+        assert len(events) == 2
+        for event in events:
+            assert event["status"] == "blocked"
+            evidence = event["decision"]["evidence"][0]
+            assert "Archil PDF inspection" in evidence["detail"]
+            assert evidence["observed"] == "hidden_instruction: Hidden directive detected."
 
 
 @pytest.mark.parametrize("recipient", ["outsider@unverified.example", "a@b@customer06.example", None])
