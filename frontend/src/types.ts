@@ -11,6 +11,7 @@ export type BuyerConfirmation = AgentDetection & {
   order_id: string;
   buyer_name: string;
   item_name: string;
+  quantity: number;
   amount_cents: number;
   channel: "email" | "sms" | "both";
   recipient_email: string | null;

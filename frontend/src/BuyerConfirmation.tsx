@@ -221,6 +221,7 @@ export default function CustomerConfirmation({ token }: { token: string }) {
             <div className="customer-purchase">
               <span>YOUR CHECKOUT</span>
               <h2>{record.item_name}</h2>
+              <p>Quantity: {record.quantity ?? "Not provided"}</p>
               <strong>{money(record.amount_cents)}</strong>
               <p>{record.order_id}</p>
             </div>
