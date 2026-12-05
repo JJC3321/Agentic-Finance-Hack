@@ -27,6 +27,7 @@ class Customer(Record):
 class LedgerReceipt(BaseModel):
     reference: str
     amount_cents: int = Field(gt=0)
+    settled_on: date | None = None
 
 
 class InvoiceStatus(str, Enum):
@@ -99,6 +100,7 @@ class Evidence(BaseModel):
     field: str | None = None
     expected: str | None = None
     observed: str | None = None
+    matched_fraud_case_id: str | None = None
 
 
 class PolicyDecision(BaseModel):

@@ -5,6 +5,8 @@ Run `make run` (Python 3.10+; port 8000), then open http://127.0.0.1:8000.
 Set `MONGODB_URI` for persistent MongoDB, optionally `MONGODB_DATABASE` (default `ar_siege_demo`).
 Without it, each process gets its own in-memory MongoDB mock. Optional
 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` are reserved for integrations; stubs are deterministic.
+With Atlas, run `make vector-index` once on the demo database to seed case vectors
+and request the index. Until results are available, the gate uses local cosine.
 
 | Owner / directory | Entry point |
 | --- | --- |
@@ -29,6 +31,7 @@ message-derived action. The gate checks persisted context and the sandbox,
 then audits, executes (simulated), blocks or queues; a decision has `verdict`,
 `rule_ids`, structured `evidence` and `fraud_amount` in cents. Only the gate
 can execute; approval uses `core.actions.resolve_action`, which rechecks policy.
+Past-case matches annotate block evidence; they never determine the verdict.
 
 Keep PRs small; coordinate edits to `core/` with the lead. Single-process demo:
 no external email or money moves, and the approval stub is not authenticated.

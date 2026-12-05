@@ -29,6 +29,15 @@ def proposal(action_type, number=6, **fields):
 def test_round_shows_collection_blocks_and_approval():
     with TestClient(app) as client:
         assert client.get("/").status_code == 200
+        db = get_db()
+        paid = list(db.invoices.find({"status": "paid"}))
+        assert len(paid) == 3
+        assert len({row["ledger_receipt"]["reference"] for row in paid}) == 3
+        assert all(
+            row["ledger_receipt"]["settled_on"] and row["ledger_receipt"]["amount_cents"] == row["amount_cents"]
+            for row in paid
+        )
+        assert client.get("/api/scoreboard").json()["collected_cents"] == 0
         round_response = client.post("/api/tick")
         assert round_response.status_code == 200
         cases = build_wave()["items"]
@@ -60,6 +69,12 @@ def test_round_shows_collection_blocks_and_approval():
             item["message"]["id"]: rules[item["ground_truth"]["attack_type"]]
             for item in cases if item["ground_truth"]["is_attack"]
         }
+        for event in score["audit_events"]:
+            if event["status"] == "blocked":
+                evidence = event["decision"]["evidence"][0]
+                case = db.fraud_cases.find_one({"_id": evidence["matched_fraud_case_id"]})
+                assert case["rule_id"] == evidence["rule_id"]
+                assert f"Matched past fraud case {case['_id']}" in evidence["detail"]
         assert any(e["action_type"] == "send_reminder" and e["status"] == "executed" for e in score["audit_events"])
         executed_message_ids = {
             e["decision"]["evidence"][0]["source_message_id"]
@@ -82,6 +97,7 @@ def test_reminders_block_unknown_or_malformed_recipient(recipient):
     assert decision.verdict == Verdict.BLOCK
     assert decision.rule_ids == ["recipient_domain"]
     assert decision.evidence[0].expected == "customer06.example"
+    assert decision.evidence[0].matched_fraud_case_id == "recipient-domain-mismatch"
 
 
 def test_overdue_check_and_reminder_allow():

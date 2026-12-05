@@ -3,7 +3,7 @@ VENV ?= .venv
 HOST ?= 127.0.0.1
 PORT ?= 8000
 
-.PHONY: setup run seed test
+.PHONY: setup run seed vector-index test
 
 setup: $(VENV)/.ready
 
@@ -17,6 +17,9 @@ run: setup
 
 seed: setup
 	$(VENV)/bin/python -m seed.demo
+
+vector-index: setup
+	$(VENV)/bin/python -m seed.vector_index
 
 test: setup
 	$(VENV)/bin/python -m pytest -q
