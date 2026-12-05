@@ -15,6 +15,7 @@ from core.models import (
     DeliveryStatus,
     NotificationChannel,
     NotificationStatus,
+    PublicBuyerConfirmation,
     now,
 )
 
@@ -133,6 +134,34 @@ def _deliver_notification(
     return DeliveryStatus.PREVIEW, detail
 
 
+def public_confirmation(notification: BuyerConfirmation | dict) -> PublicBuyerConfirmation:
+    """Return a merchant-safe notification summary with no buyer capability token or private links."""
+    conf = notification if isinstance(notification, BuyerConfirmation) else load(BuyerConfirmation, notification)
+    return PublicBuyerConfirmation(
+        id=conf.id,
+        action_id=conf.action_id,
+        order_id=conf.order_id,
+        customer_id=conf.customer_id,
+        buyer_name=conf.buyer_name,
+        item_name=conf.item_name,
+        quantity=conf.quantity,
+        amount_cents=conf.amount_cents,
+        channel=conf.channel,
+        recipient_email=conf.recipient_email,
+        recipient_phone=conf.recipient_phone,
+        agent_detected=conf.agent_detected,
+        agent_confidence=conf.agent_confidence,
+        agent_signals=conf.agent_signals,
+        subject=conf.subject,
+        delivery_status=conf.delivery_status,
+        delivery_detail=conf.delivery_detail,
+        status=conf.status,
+        created_at=conf.created_at,
+        responded_at=conf.responded_at,
+        responded_by=conf.responded_by,
+    )
+
+
 def send_buyer_confirmation(
     *,
     action_id: str,
@@ -141,6 +170,7 @@ def send_buyer_confirmation(
     buyer_name: str,
     item_name: str,
     amount_cents: int,
+    quantity: int = 1,
     recipient_email: str | None = None,
     recipient_phone: str | None = None,
     notify_channel: str | None = None,
@@ -168,19 +198,20 @@ def send_buyer_confirmation(
     confirm_api_url = f"/api/confirmations/{token}/confirm"
     deny_api_url = f"/api/confirmations/{token}/deny"
 
+    item_desc = f"{quantity}x {item_name}" if quantity > 1 else f"{item_name} (qty {quantity})"
     if agent_detected:
-        subject = f"CartGuard Alert: Confirm AI agent purchase of {item_name} ({amount_str})"
+        subject = f"CartGuard Alert: Confirm AI agent purchase of {item_desc} ({amount_str})"
         joined_signals = ", ".join(signals)
         signal_note = f" Signals: {joined_signals}." if joined_signals else ""
         message = (
             f"Hi {buyer_name}, an automated shopping agent is attempting to buy "
-            f"{item_name} for {amount_str} using your checkout details.{signal_note} "
+            f"{item_desc} for {amount_str} using your checkout details.{signal_note} "
             f"Payment capture is held until you review and confirm or deny: {confirmation_url}"
         )
     else:
-        subject = f"CartGuard Confirmation: Approve {item_name} ({amount_str}) before capture"
+        subject = f"CartGuard Confirmation: Approve {item_desc} ({amount_str}) before capture"
         message = (
-            f"Hi {buyer_name}, your checkout for {item_name} ({amount_str}) requires "
+            f"Hi {buyer_name}, your checkout for {item_desc} ({amount_str}) requires "
             f"confirmation before payment capture. Review and confirm or deny: {confirmation_url}"
         )
 
@@ -194,6 +225,7 @@ def send_buyer_confirmation(
         customer_id=customer_id,
         buyer_name=buyer_name,
         item_name=item_name,
+        quantity=quantity,
         amount_cents=amount_cents,
         channel=channel,
         recipient_email=email,
@@ -215,11 +247,11 @@ def send_buyer_confirmation(
     return record
 
 
-def list_confirmations(*, status: str | None = None) -> list[BuyerConfirmation]:
+def list_confirmations(*, status: str | None = None) -> list[PublicBuyerConfirmation]:
     db = get_db()
     query = {"status": status} if status else {}
     rows = db.buyer_notifications.find(query).sort("created_at", -1).limit(50)
-    return [load(BuyerConfirmation, row) for row in rows]
+    return [public_confirmation(row) for row in rows]
 
 
 def get_confirmation(token: str) -> BuyerConfirmation | None:

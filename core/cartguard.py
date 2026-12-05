@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from core.actions import submit_action
 from core.agent_detector import detect_agent_checkout
-from core.notifications import send_buyer_confirmation
+from core.notifications import public_confirmation, send_buyer_confirmation
 from core.db import document, get_db, load
 from core.models import (
     ActionRecord, ActionType, Attachment, Channel, Customer, Invoice,
@@ -383,6 +383,7 @@ def evaluate_custom_checkout(
             customer_id=customer_id,
             buyer_name=cleaned_buyer,
             item_name=cleaned_item,
+            quantity=quantity,
             amount_cents=amount_cents,
             recipient_email=effective_email,
             recipient_phone=effective_phone,
@@ -391,7 +392,7 @@ def evaluate_custom_checkout(
             agent_confidence=detection["agent_confidence"],
             agent_signals=detection["agent_signals"],
         )
-        notification = notif.model_dump(mode="json")
+        notification = public_confirmation(notif).model_dump(mode="json")
     return {
         "order_id": order_id,
         "action_id": action_id,
